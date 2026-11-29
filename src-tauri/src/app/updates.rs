@@ -1,0 +1,372 @@
+//! Centro de actualizaciones: apt, Flatpak, Snap, mise, rustup y firmware en un
+//! solo lugar. La consulta no necesita root; para actualizar, apt usa la tarea
+//! cerrada del ayudante (`system-update`), Flatpak y Snap piden permiso con
+//! polkit, y mise/rustup se actualizan en la cuenta del usuario.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::app::toolchains::run_program;
+use crate::error::{AppError, AppResult};
+use crate::helper::TaskReport;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateItem {
+    pub name: String,
+    pub current: Option<String>,
+    pub available: String,
+    /// Actualización de seguridad (repos -security de apt).
+    pub security: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSource {
+    /// apt, flatpak, snap, mise, rustup, firmware
+    pub id: &'static str,
+    pub name: &'static str,
+    pub available: bool,
+    pub items: Vec<UpdateItem>,
+    /// Error al consultar (sin red, herramienta rota…).
+    pub error: Option<String>,
+    pub can_update: bool,
+    pub needs_auth: bool,
+}
+
+fn bin(candidates: &[&str]) -> Option<PathBuf> {
+    let home = dirs::home_dir().unwrap_or_default();
+    candidates
+        .iter()
+        .map(|c| match c.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None => PathBuf::from(c),
+        })
+        .find(|p| p.is_file())
+}
+
+async fn output(program: &Path, args: &[&str], secs: u64) -> Result<String, String> {
+    match run_program(program, args, Duration::from_secs(secs)).await {
+        Ok(o) if o.success => Ok(o.output),
+        Ok(o) => Err(o.output.lines().last().unwrap_or("error").to_owned()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+// ── Parsers (puros, con tests) ──
+
+/// `pkg/noble-updates,noble-security 1.2 amd64 [upgradable from: 1.1]`
+fn parse_apt(raw: &str) -> Vec<UpdateItem> {
+    raw.lines()
+        .filter(|l| l.contains("[upgradable from:") || l.contains("[actualizable desde:"))
+        .filter_map(|l| {
+            let (name_suite, rest) = l.split_once(' ')?;
+            let (name, suite) = name_suite.split_once('/')?;
+            let available = rest.split_whitespace().next()?.to_owned();
+            let current = l
+                .rsplit_once(": ")
+                .map(|(_, v)| v.trim_end_matches(']').to_owned());
+            Some(UpdateItem {
+                name: name.to_owned(),
+                current,
+                available,
+                security: suite.contains("-security"),
+            })
+        })
+        .collect()
+}
+
+/// Columnas `application\tversion` de `flatpak remote-ls --updates`.
+fn parse_flatpak(raw: &str) -> Vec<UpdateItem> {
+    raw.lines()
+        .filter_map(|l| {
+            let mut cols = l.split('\t');
+            let name = cols.next()?.trim();
+            (!name.is_empty() && name.contains('.')).then(|| UpdateItem {
+                name: name.to_owned(),
+                current: None,
+                available: cols.next().unwrap_or("").trim().to_owned(),
+                security: false,
+            })
+        })
+        .collect()
+}
+
+/// Tabla de `snap refresh --list` (cabecera + filas «nombre versión rev …»).
+fn parse_snap(raw: &str) -> Vec<UpdateItem> {
+    raw.lines()
+        .skip_while(|l| !l.starts_with("Name") && !l.starts_with("Nombre"))
+        .skip(1)
+        .filter_map(|l| {
+            let mut c = l.split_whitespace();
+            Some(UpdateItem {
+                name: c.next()?.to_owned(),
+                current: None,
+                available: c.next()?.to_owned(),
+                security: false,
+            })
+        })
+        .collect()
+}
+
+/// `mise outdated --json`: `{ "node": { "current": "24.1", "latest": "24.2", … } }`
+fn parse_mise(raw: &str) -> Vec<UpdateItem> {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    map.iter()
+        .filter_map(|(tool, v)| {
+            let latest = v.get("latest")?.as_str()?.to_owned();
+            let current = v.get("current").and_then(|c| c.as_str()).map(str::to_owned);
+            (current.as_deref() != Some(latest.as_str())).then(|| UpdateItem {
+                name: tool.clone(),
+                current,
+                available: latest,
+                security: false,
+            })
+        })
+        .collect()
+}
+
+/// `stable-x86_64-unknown-linux-gnu - Update available : 1.85.0 (…) -> 1.86.0 (…)`
+fn parse_rustup(raw: &str) -> Vec<UpdateItem> {
+    raw.lines()
+        .filter(|l| l.contains("Update available"))
+        .filter_map(|l| {
+            let (toolchain, rest) = l.split_once(" - ")?;
+            let (from, to) = rest.split_once(':')?.1.split_once("->")?;
+            Some(UpdateItem {
+                name: toolchain.trim().to_owned(),
+                current: from.split_whitespace().next().map(str::to_owned),
+                available: to.split_whitespace().next()?.to_owned(),
+                security: false,
+            })
+        })
+        .collect()
+}
+
+/// `fwupdmgr get-updates --json`: dispositivos con versiones nuevas.
+fn parse_fwupd(raw: &str) -> Vec<UpdateItem> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    v.get("Devices")
+        .and_then(|d| d.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let release = d.get("Releases")?.as_array()?.first()?;
+            Some(UpdateItem {
+                name: d.get("Name")?.as_str()?.to_owned(),
+                current: d.get("Version").and_then(|x| x.as_str()).map(str::to_owned),
+                available: release.get("Version")?.as_str()?.to_owned(),
+                security: false,
+            })
+        })
+        .collect()
+}
+
+// ── Consulta ──
+
+fn source(
+    id: &'static str,
+    name: &'static str,
+    can_update: bool,
+    needs_auth: bool,
+) -> UpdateSource {
+    UpdateSource {
+        id,
+        name,
+        available: false,
+        items: Vec::new(),
+        error: None,
+        can_update,
+        needs_auth,
+    }
+}
+
+async fn check(
+    mut s: UpdateSource,
+    program: Option<PathBuf>,
+    args: &[&str],
+    secs: u64,
+    parse: fn(&str) -> Vec<UpdateItem>,
+) -> UpdateSource {
+    let Some(p) = program else { return s };
+    s.available = true;
+    match output(&p, args, secs).await {
+        Ok(out) => s.items = parse(&out),
+        Err(e) => s.error = Some(e),
+    }
+    s
+}
+
+/// Última comprobación (la usan Inicio y las alertas en segundo plano).
+static LAST_CHECK: crate::util::Cached<Vec<UpdateSource>> = crate::util::Cached::new();
+
+/// Resultado reciente (menos de `max_age`) o una comprobación nueva.
+pub async fn check_cached(max_age: Duration) -> Vec<UpdateSource> {
+    match LAST_CHECK.get(max_age) {
+        Some(v) => v,
+        None => check_all().await,
+    }
+}
+
+pub async fn check_all() -> Vec<UpdateSource> {
+    let result = check_all_uncached().await;
+    LAST_CHECK.set(result.clone());
+    result
+}
+
+/// Tras actualizar el sistema por otra vía (helper), olvidar la última comprobación.
+pub fn invalidate_cache() {
+    LAST_CHECK.clear();
+}
+
+async fn check_all_uncached() -> Vec<UpdateSource> {
+    let apt = check(
+        source("apt", "Sistema (apt)", true, true),
+        bin(&["/usr/bin/apt"]),
+        &["list", "--upgradable"],
+        60,
+        parse_apt,
+    );
+    let flatpak = check(
+        source("flatpak", "Flatpak", true, true),
+        bin(&["/usr/bin/flatpak"]),
+        &["remote-ls", "--updates", "--columns=application,version"],
+        90,
+        parse_flatpak,
+    );
+    let snap = async {
+        // «All snaps up to date» sale con código 0 pero sin tabla.
+        let mut s = source("snap", "Snap", true, true);
+        if let Some(p) = bin(&["/usr/bin/snap"]) {
+            s.available = true;
+            match output(&p, &["refresh", "--list"], 60).await {
+                Ok(out) => s.items = parse_snap(&out),
+                Err(e) if e.contains("up to date") || e.contains("al día") => {}
+                Err(e) => s.error = Some(e),
+            }
+        }
+        s
+    };
+    let mise = check(
+        source("mise", "Lenguajes (mise)", true, false),
+        bin(&["/usr/bin/mise", "~/.local/bin/mise"]),
+        &["outdated", "--json"],
+        90,
+        parse_mise,
+    );
+    let rustup = check(
+        source("rustup", "Rust (rustup)", true, false),
+        bin(&["~/.cargo/bin/rustup", "/usr/bin/rustup"]),
+        &["check"],
+        60,
+        parse_rustup,
+    );
+    let firmware = check(
+        source("firmware", "Firmware (fwupd)", false, true),
+        bin(&["/usr/bin/fwupdmgr"]),
+        &["get-updates", "--json", "--no-unreported-check"],
+        60,
+        parse_fwupd,
+    );
+    let (a, f, s, m, r, fw) = tokio::join!(apt, flatpak, snap, mise, rustup, firmware);
+    vec![a, f, s, m, r, fw]
+        .into_iter()
+        .filter(|s| s.available)
+        .collect()
+}
+
+// ── Actualizar (las que no usan el ayudante root) ──
+
+fn report(task: &str, out: crate::app::toolchains::CmdOutput, ok_msg: &str) -> TaskReport {
+    TaskReport {
+        task: task.to_owned(),
+        ok: out.success,
+        message: if out.success {
+            ok_msg.to_owned()
+        } else {
+            format!("{task}: la actualización falló")
+        },
+        freed_bytes: 0,
+        output: out.output,
+    }
+}
+
+/// apt se actualiza con la tarea `system-update` del ayudante (pestaña Mantenimiento).
+pub async fn update(id: &str) -> AppResult<TaskReport> {
+    // Lo pendiente cambia: la próxima consulta debe ser nueva.
+    LAST_CHECK.clear();
+    let long = Duration::from_secs(30 * 60);
+    let (program, args, msg): (Option<PathBuf>, &[&str], &str) = match id {
+        "flatpak" => (
+            bin(&["/usr/bin/flatpak"]),
+            &["update", "-y", "--noninteractive"],
+            "Flatpak actualizado",
+        ),
+        "snap" => (bin(&["/usr/bin/snap"]), &["refresh"], "Snaps actualizados"),
+        "mise" => (
+            bin(&["/usr/bin/mise", "~/.local/bin/mise"]),
+            &["upgrade", "--yes"],
+            "Lenguajes actualizados (dentro de su versión fijada)",
+        ),
+        "rustup" => (
+            bin(&["~/.cargo/bin/rustup", "/usr/bin/rustup"]),
+            &["update"],
+            "Rust actualizado",
+        ),
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "origen no actualizable desde aquí: {other}"
+            )));
+        }
+    };
+    let program = program.ok_or_else(|| AppError::NotFound(id.to_owned()))?;
+    Ok(report(id, run_program(&program, args, long).await?, msg))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apt_lines() {
+        let raw = "Listando... Hecho\nopenssl/noble-updates,noble-security 3.0.13-0ubuntu3.6 amd64 [upgradable from: 3.0.13-0ubuntu3.5]\nvim/noble-updates 2:9.1 amd64 [upgradable from: 2:9.0]\n";
+        let v = parse_apt(raw);
+        assert_eq!(v.len(), 2);
+        assert_eq!(
+            (v[0].name.as_str(), v[0].security, v[0].current.as_deref()),
+            ("openssl", true, Some("3.0.13-0ubuntu3.5"))
+        );
+        assert!(!v[1].security);
+    }
+
+    #[test]
+    fn other_parsers() {
+        assert_eq!(
+            parse_flatpak(
+                "com.discordapp.Discord\t0.0.80\norg.freedesktop.Platform.GL.nvidia-595\t\n"
+            )
+            .len(),
+            2
+        );
+        assert_eq!(parse_snap("Name     Version  Rev   Size   Publisher  Notes\nfirefox  161.0-1  9269  300MB  mozilla**  -\n")[0].name, "firefox");
+        assert!(parse_snap("").is_empty());
+        let m = parse_mise(
+            r#"{"node":{"requested":"24","current":"24.1.0","latest":"24.2.0"},"java":{"current":"21","latest":"21"}}"#,
+        );
+        assert_eq!((m.len(), m[0].available.as_str()), (1, "24.2.0"));
+        let r = parse_rustup(
+            "stable-x86_64-unknown-linux-gnu - Update available : 1.85.0 (a 2025) -> 1.86.0 (b 2025)\nrustup - Up to date : 1.28\n",
+        );
+        assert_eq!((r.len(), r[0].available.as_str()), (1, "1.86.0"));
+        let f = parse_fwupd(
+            r#"{"Devices":[{"Name":"SSD","Version":"1.0","Releases":[{"Version":"1.1"}]},{"Name":"CPU"}]}"#,
+        );
+        assert_eq!((f.len(), f[0].available.as_str()), (1, "1.1"));
+    }
+}

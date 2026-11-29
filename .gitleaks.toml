@@ -1,0 +1,7 @@
+# Reglas por defecto de gitleaks + una única excepción.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Claves FALSAS en los tests del propio detector de credenciales"
+paths = ['''^src-tauri/src/app/security/checks/credentials\.rs$''']

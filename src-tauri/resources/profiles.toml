@@ -1,0 +1,42 @@
+# Perfiles de entorno: activan un conjunto de servicios y proyectos compose de un clic.
+# Personalízalos en ~/.config/admin-tasks/profiles.toml (se combinan por `id`).
+#
+#   start_services / stop_services   ids de «Servicios de desarrollo» (catálogo o auto-*)
+#   start_compose  / stop_compose    nombres de proyecto de docker compose
+#   stop_all_compose = true          detiene todos los contenedores en marcha
+#   stop_app_categories              cierra apps del catálogo de apps por categoría: "game", "dev"
+#   stop_apps                        cierra apps concretas (ids del catálogo de apps)
+#   power_profile                    "performance", "balanced" o "power-saver"
+#   do_not_disturb = true            silencia las notificaciones mientras dure el modo
+#   pause_indexing = true            pausa la indexación de archivos de GNOME
+#
+# Las apps marcadas como «siempre activas» en la pestaña Modos nunca se cierran.
+# «Salir del modo» deshace lo que hizo: reabre apps, restaura energía, avisos y servicios.
+
+[[profile]]
+id = "juego"
+name = "Modo juego"
+icon = "gamepad"
+description = "Cierra las apps de desarrollo y apaga contenedores, bases de datos, Docker, servidores web y máquinas virtuales. Rendimiento máximo y sin notificaciones."
+stop_all_compose = true
+stop_services = ["mysql", "mssql", "mongodb", "postgresql", "redis", "oracle", "elasticsearch", "jenkins", "nginx", "apache", "php-fpm", "code-tunnel", "vboxweb", "virtualbox", "libvirt", "docker", "containerd", "docker-rootless"]
+stop_app_categories = ["dev"]
+power_profile = "performance"
+do_not_disturb = true
+pause_indexing = true
+
+[[profile]]
+id = "ligero"
+name = "Modo ligero"
+icon = "feather"
+description = "Detiene bases de datos, Docker y VirtualBox para liberar RAM y CPU (batería, reuniones)."
+stop_all_compose = true
+stop_services = ["mysql", "mssql", "mongodb", "postgresql", "redis", "oracle", "elasticsearch", "jenkins", "vboxweb", "docker"]
+
+[[profile]]
+id = "desarrollo"
+name = "Modo desarrollo"
+icon = "code"
+description = "Cierra los juegos y arranca Docker (rootless o del sistema, el que tengas) para trabajar con contenedores."
+start_services = ["docker-rootless", "docker"]
+stop_app_categories = ["game"]

@@ -1,0 +1,183 @@
+# Catálogo de aplicaciones para los modos (juego, desarrollo…).
+#
+# Para añadir o sobrescribir entradas crea ~/.config/admin-tasks/apps.toml con
+# el mismo formato: las entradas se combinan por `id`.
+#
+#   id         identificador único (minúsculas, números y guiones)
+#   category   "game" (juegos), "dev" (desarrollo) o "general" (ningún modo la
+#              cierra por categoría; útil para marcarla como «siempre activa»)
+#   desktop    ids de lanzador (.desktop sin extensión); admite «*» al final
+#              (p. ej. "jetbrains-*"). Sirven para detectar si está instalada y
+#              en marcha (GNOME y Flatpak la ejecutan en su propio grupo de procesos)
+#   processes  nombres de proceso de respaldo, por si se abrió desde una terminal
+
+# ── Juegos ──────────────────────────────────────────────────────
+[[app]]
+id = "steam"
+name = "Steam"
+category = "game"
+desktop = ["com.valvesoftware.Steam", "steam"]
+processes = ["steam", "steamwebhelper"]
+
+[[app]]
+id = "heroic"
+name = "Heroic Games Launcher"
+category = "game"
+desktop = ["com.heroicgameslauncher.hgl", "heroic"]
+processes = ["heroic"]
+
+[[app]]
+id = "lutris"
+name = "Lutris"
+category = "game"
+desktop = ["net.lutris.Lutris", "lutris"]
+processes = ["lutris"]
+
+[[app]]
+id = "bottles"
+name = "Bottles"
+category = "game"
+desktop = ["com.usebottles.bottles"]
+processes = ["bottles"]
+
+[[app]]
+id = "prismlauncher"
+name = "Prism Launcher (Minecraft)"
+category = "game"
+desktop = ["org.prismlauncher.PrismLauncher"]
+processes = ["prismlauncher"]
+
+[[app]]
+id = "sober"
+name = "Sober (Roblox)"
+category = "game"
+desktop = ["org.vinegarhq.Sober"]
+processes = ["sober"]
+
+# ── Desarrollo ──────────────────────────────────────────────────
+[[app]]
+id = "vscode"
+name = "Visual Studio Code"
+category = "dev"
+desktop = ["code", "com.microsoft.VSCode", "com.visualstudio.code", "codium", "com.vscodium.codium"]
+processes = ["code", "codium"]
+
+[[app]]
+id = "cursor"
+name = "Cursor"
+category = "dev"
+desktop = ["cursor"]
+processes = ["cursor"]
+
+[[app]]
+id = "jetbrains"
+name = "IDEs de JetBrains"
+category = "dev"
+desktop = ["jetbrains-*", "com.jetbrains.*"]
+processes = ["idea", "pycharm", "webstorm", "phpstorm", "goland", "rider", "clion", "rustrover", "datagrip"]
+
+[[app]]
+id = "android-studio"
+name = "Android Studio"
+category = "dev"
+desktop = ["android-studio", "jetbrains-studio", "com.google.AndroidStudio"]
+processes = ["studio"]
+
+[[app]]
+id = "dbeaver"
+name = "DBeaver"
+category = "dev"
+desktop = ["io.dbeaver.DBeaverCommunity", "dbeaver-ce", "dbeaver"]
+processes = ["dbeaver"]
+
+[[app]]
+id = "postman"
+name = "Postman"
+category = "dev"
+desktop = ["com.getpostman.Postman", "postman"]
+processes = ["postman"]
+
+[[app]]
+id = "insomnia"
+name = "Insomnia"
+category = "dev"
+desktop = ["rest.insomnia.Insomnia", "insomnia"]
+processes = ["insomnia"]
+
+[[app]]
+id = "mongodb-compass"
+name = "MongoDB Compass"
+category = "dev"
+desktop = ["com.mongodb.Compass", "mongodb-compass"]
+processes = ["mongodb-compass"]
+
+[[app]]
+id = "redisinsight"
+name = "Redis Insight"
+category = "dev"
+desktop = ["com.redis.RedisInsight", "redisinsight"]
+processes = ["redisinsight"]
+
+[[app]]
+id = "docker-desktop"
+name = "Docker Desktop"
+category = "dev"
+desktop = ["docker-desktop"]
+processes = ["com.docker.backend"]
+
+[[app]]
+id = "virtualbox"
+name = "VirtualBox"
+category = "dev"
+desktop = ["virtualbox", "org.virtualbox.VirtualBox"]
+processes = ["VirtualBox", "VirtualBoxVM"]
+
+[[app]]
+id = "responsively"
+name = "Responsively App"
+category = "dev"
+desktop = ["appimage-responsivelyapp", "responsively", "app.responsively.ResponsivelyApp"]
+processes = ["responsivelyapp"]
+
+[[app]]
+id = "appium-inspector"
+name = "Appium Inspector"
+category = "dev"
+desktop = ["appimage-appiuminspector", "appium-inspector"]
+processes = ["appium-inspector"]
+
+# ── General (ningún modo las cierra por categoría) ──────────────
+[[app]]
+id = "discord"
+name = "Discord"
+category = "general"
+desktop = ["com.discordapp.Discord", "discord", "dev.vencord.Vesktop", "vesktop"]
+processes = ["Discord", "discord", "vesktop"]
+
+[[app]]
+id = "spotify"
+name = "Spotify"
+category = "general"
+desktop = ["com.spotify.Client", "spotify", "spotify_spotify"]
+processes = ["spotify"]
+
+[[app]]
+id = "telegram"
+name = "Telegram"
+category = "general"
+desktop = ["org.telegram.desktop", "telegram-desktop"]
+processes = ["telegram-desktop", "Telegram"]
+
+[[app]]
+id = "slack"
+name = "Slack"
+category = "general"
+desktop = ["com.slack.Slack", "slack"]
+processes = ["slack"]
+
+[[app]]
+id = "obs"
+name = "OBS Studio"
+category = "general"
+desktop = ["com.obsproject.Studio", "obs"]
+processes = ["obs"]

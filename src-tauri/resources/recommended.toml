@@ -1,0 +1,119 @@
+# Herramientas recomendadas que Admin Tasks puede instalar con un clic.
+#
+# Solo fuentes oficiales: paquetes de los repositorios de Ubuntu (sin paquetes
+# recomendados) o Flatpaks verificados de Flathub.
+#
+#   id        identificador único (minúsculas, números y guiones)
+#   group     sección en la que se muestra
+#   apt       paquete de Ubuntu  ─┐ uno de los dos
+#   flatpak   id de Flathub      ─┘
+#   why       para qué sirve y qué parte de Admin Tasks la aprovecha
+
+# ── Copias y restauración ───────────────────────────────────────
+[[tool]]
+id = "timeshift"
+name = "Timeshift"
+group = "Copias y restauración"
+apt = "timeshift"
+why = "Puntos de restauración del sistema. Admin Tasks puede crear uno antes de actualizar."
+
+[[tool]]
+id = "deja-dup"
+name = "Copias de seguridad (Déjà Dup)"
+group = "Copias y restauración"
+apt = "deja-dup"
+why = "Copias cifradas y programadas de tu carpeta personal, con interfaz sencilla."
+
+[[tool]]
+id = "restic"
+name = "restic"
+group = "Copias y restauración"
+apt = "restic"
+why = "Copias cifradas y deduplicadas desde la terminal (para usuarios avanzados)."
+
+# ── Discos ──────────────────────────────────────────────────────
+[[tool]]
+id = "smartmontools"
+name = "smartmontools"
+group = "Discos"
+apt = "smartmontools"
+why = "Lee la salud SMART de tus discos; la pestaña Discos la muestra en lenguaje claro."
+
+[[tool]]
+id = "gnome-disk-utility"
+name = "Discos de GNOME"
+group = "Discos"
+apt = "gnome-disk-utility"
+why = "Formatear y particionar discos (Admin Tasks no lo hace por seguridad)."
+
+[[tool]]
+id = "baobab"
+name = "Analizador de uso de disco"
+group = "Discos"
+apt = "baobab"
+why = "Mapa visual de qué carpetas ocupan más espacio."
+
+# ── Seguridad ───────────────────────────────────────────────────
+[[tool]]
+id = "lynis"
+name = "Lynis"
+group = "Seguridad"
+apt = "lynis"
+why = "Auditoría de seguridad del sistema; se lanza desde la pestaña Seguridad."
+
+[[tool]]
+id = "gufw"
+name = "Cortafuegos (Gufw)"
+group = "Seguridad"
+apt = "gufw"
+why = "Interfaz gráfica para las reglas del cortafuegos UFW."
+
+[[tool]]
+id = "flatseal"
+name = "Flatseal"
+group = "Seguridad"
+flatpak = "com.github.tchx84.Flatseal"
+why = "Revisa y limita los permisos de cada app Flatpak."
+
+# ── Sistema y escritorio ────────────────────────────────────────
+[[tool]]
+id = "btop"
+name = "btop"
+group = "Sistema y escritorio"
+apt = "btop"
+why = "Monitor de recursos en la terminal, ligero y muy completo."
+
+[[tool]]
+id = "nvtop"
+name = "nvtop"
+group = "Sistema y escritorio"
+apt = "nvtop"
+why = "Uso de la GPU (NVIDIA, AMD, Intel) en la terminal."
+
+[[tool]]
+id = "gnome-firmware"
+name = "Firmware"
+group = "Sistema y escritorio"
+apt = "gnome-firmware"
+why = "Actualiza el firmware de BIOS y dispositivos compatibles (fwupd/LVFS)."
+
+[[tool]]
+id = "gnome-tweaks"
+name = "Retoques (GNOME Tweaks)"
+group = "Sistema y escritorio"
+apt = "gnome-tweaks"
+why = "Fuentes, temas y comportamiento del escritorio."
+
+[[tool]]
+id = "extension-manager"
+name = "Gestor de extensiones"
+group = "Sistema y escritorio"
+flatpak = "com.mattjakeman.ExtensionManager"
+why = "Busca, instala y configura extensiones de GNOME Shell."
+
+[[tool]]
+id = "file-roller"
+name = "Compresión (zip, 7z, rar)"
+group = "Sistema y escritorio"
+apt = "file-roller"
+why = "Abre y crea archivos comprimidos, también con contraseña."

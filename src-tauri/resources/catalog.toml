@@ -1,0 +1,262 @@
+# Catálogo de servicios de desarrollo.
+#
+# Para añadir o sobrescribir entradas crea ~/.config/admin-tasks/catalog.toml
+# con el mismo formato: las entradas se combinan por `id`.
+#
+#   id          identificador único (minúsculas, números y guiones)
+#   units       unidades candidatas; se usa la primera que exista
+#   related     unidades que se paran/habilitan junto a la principal (p. ej. sockets)
+#   scope       "system" (pide contraseña vía polkit) o "user" (systemctl --user)
+#   risk        aviso de seguridad opcional que se muestra en la tarjeta
+
+# ── Bases de datos ──────────────────────────────────────────────
+[[service]]
+id = "mysql"
+name = "MySQL / MariaDB"
+category = "Bases de datos"
+units = ["mysql.service", "mariadb.service"]
+ports = [3306]
+description = "Servidor de base de datos relacional MySQL."
+
+[[service]]
+id = "mssql"
+name = "SQL Server"
+category = "Bases de datos"
+units = ["mssql-server.service"]
+ports = [1433]
+description = "Microsoft SQL Server para Linux."
+
+[[service]]
+id = "mongodb"
+name = "MongoDB"
+category = "Bases de datos"
+units = ["mongod.service", "mongodb.service"]
+ports = [27017]
+description = "Base de datos documental MongoDB."
+
+[[service]]
+id = "postgresql"
+name = "PostgreSQL"
+category = "Bases de datos"
+units = ["postgresql.service"]
+ports = [5432]
+description = "Servidor PostgreSQL (todas las versiones del clúster)."
+
+[[service]]
+id = "redis"
+name = "Redis"
+category = "Bases de datos"
+units = ["redis-server.service", "redis.service", "redis-stack-server.service"]
+ports = [6379]
+description = "Almacén clave-valor en memoria."
+
+[[service]]
+id = "oracle"
+name = "Oracle Database XE"
+category = "Bases de datos"
+units = ["oracle-xe-21c.service", "oracle-free-23ai.service", "oracle-xe-18c.service"]
+ports = [1521, 5500]
+description = "Oracle Database Express / Free Edition."
+
+[[service]]
+id = "elasticsearch"
+name = "Elasticsearch"
+category = "Bases de datos"
+units = ["elasticsearch.service", "opensearch.service"]
+ports = [9200, 9300]
+description = "Motor de búsqueda y analítica."
+
+# ── Contenedores y virtualización ───────────────────────────────
+[[service]]
+id = "docker"
+name = "Docker"
+category = "Contenedores y virtualización"
+units = ["docker.service"]
+related = ["docker.socket"]
+ports = []
+description = "Motor de contenedores. Al pararlo también se para docker.socket para que no se reactive solo."
+risk = "Los puertos publicados por contenedores se saltan UFW."
+
+[[service]]
+id = "docker-rootless"
+name = "Docker (rootless)"
+category = "Contenedores y virtualización"
+scope = "user"
+units = ["docker.service"]
+ports = []
+description = "Docker sin root: el demonio corre con tu usuario (sin grupo docker). Usa DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock."
+
+[[service]]
+id = "containerd"
+name = "containerd"
+category = "Contenedores y virtualización"
+units = ["containerd.service"]
+ports = []
+description = "Runtime de contenedores usado por Docker."
+
+[[service]]
+id = "libvirt"
+name = "libvirt / KVM"
+category = "Contenedores y virtualización"
+units = ["libvirtd.service"]
+related = ["libvirtd.socket"]
+ports = []
+description = "Máquinas virtuales KVM/QEMU."
+
+[[service]]
+id = "virtualbox"
+name = "VirtualBox (drivers)"
+category = "Contenedores y virtualización"
+units = ["vboxdrv.service"]
+ports = []
+description = "Módulos del kernel de VirtualBox."
+
+[[service]]
+id = "vboxweb"
+name = "VirtualBox Web Service"
+category = "Contenedores y virtualización"
+units = ["vboxweb-service.service"]
+ports = [18083]
+description = "API web remota de VirtualBox."
+risk = "Permite controlar VMs en remoto; desactívalo si no lo usas."
+
+# ── Web y CI ────────────────────────────────────────────────────
+[[service]]
+id = "nginx"
+name = "Nginx"
+category = "Web y CI/CD"
+units = ["nginx.service"]
+ports = [80, 443]
+description = "Servidor web y proxy inverso."
+
+[[service]]
+id = "apache"
+name = "Apache HTTP"
+category = "Web y CI/CD"
+units = ["apache2.service", "httpd.service"]
+ports = [80, 443]
+description = "Servidor web Apache."
+
+[[service]]
+id = "jenkins"
+name = "Jenkins"
+category = "Web y CI/CD"
+units = ["jenkins.service"]
+ports = [8080]
+description = "Servidor de integración continua."
+
+[[service]]
+id = "php-fpm"
+name = "PHP-FPM"
+category = "Web y CI/CD"
+units = ["php8.4-fpm.service", "php8.3-fpm.service", "php8.2-fpm.service", "php8.1-fpm.service"]
+ports = []
+description = "Gestor de procesos FastCGI para PHP."
+
+# ── Red y acceso remoto ─────────────────────────────────────────
+[[service]]
+id = "ssh"
+name = "SSH"
+category = "Red y acceso remoto"
+units = ["ssh.service", "sshd.service"]
+related = ["ssh.socket"]
+ports = [22]
+description = "Servidor OpenSSH."
+risk = "Si lo activas, usa solo claves (PasswordAuthentication no)."
+
+[[service]]
+id = "tailscale"
+name = "Tailscale"
+category = "Red y acceso remoto"
+units = ["tailscaled.service"]
+ports = []
+description = "VPN WireGuard en malla. La opción más segura de acceso remoto."
+
+[[service]]
+id = "openvpn"
+name = "OpenVPN"
+category = "Red y acceso remoto"
+units = ["openvpn.service"]
+ports = []
+description = "Cliente/servidor OpenVPN."
+
+[[service]]
+id = "anydesk"
+name = "AnyDesk"
+category = "Red y acceso remoto"
+units = ["anydesk.service"]
+ports = [7070]
+description = "Escritorio remoto AnyDesk."
+risk = "Escucha en la red y admite acceso desatendido."
+
+[[service]]
+id = "teamviewer"
+name = "TeamViewer"
+category = "Red y acceso remoto"
+units = ["teamviewerd.service"]
+ports = [5938]
+description = "Escritorio remoto TeamViewer."
+risk = "Otra puerta de acceso remoto; mejor dejar solo una."
+
+[[service]]
+id = "code-tunnel"
+name = "VS Code Tunnel"
+category = "Red y acceso remoto"
+units = ["code-tunnel.service"]
+scope = "user"
+ports = []
+description = "Acceso remoto a este equipo desde vscode.dev."
+risk = "Protege la cuenta vinculada con 2FA."
+
+# ── Sistema ─────────────────────────────────────────────────────
+[[service]]
+id = "cups"
+name = "Impresión (CUPS)"
+category = "Sistema"
+units = ["cups.service"]
+related = ["cups.socket", "cups.path"]
+ports = [631]
+description = "Servidor de impresión."
+
+[[service]]
+id = "cups-browsed"
+name = "Descubrimiento de impresoras"
+category = "Sistema"
+units = ["cups-browsed.service"]
+ports = [631]
+description = "Busca impresoras en la red."
+risk = "Tuvo una vulnerabilidad de ejecución remota en 2024."
+
+[[service]]
+id = "avahi"
+name = "Avahi (mDNS)"
+category = "Sistema"
+units = ["avahi-daemon.service"]
+related = ["avahi-daemon.socket"]
+ports = [5353]
+description = "Descubrimiento de servicios en la red local (.local)."
+
+[[service]]
+id = "bluetooth"
+name = "Bluetooth"
+category = "Sistema"
+units = ["bluetooth.service"]
+ports = []
+description = "Pila Bluetooth BlueZ."
+
+[[service]]
+id = "modemmanager"
+name = "ModemManager"
+category = "Sistema"
+units = ["ModemManager.service"]
+ports = []
+description = "Gestión de módems 3G/4G. Innecesario sin módem."
+
+[[service]]
+id = "postfix"
+name = "Postfix (correo)"
+category = "Sistema"
+units = ["postfix.service", "exim4.service"]
+ports = [25]
+description = "Servidor de correo. Suele llegar como dependencia de rkhunter o smartmontools; en un escritorio no hace falta."
+risk = "Si escucha fuera de 127.0.0.1 puede usarse para enviar spam desde tu equipo."

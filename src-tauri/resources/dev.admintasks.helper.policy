@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Admin Tasks</vendor>
+  <action id="dev.admintasks.helper">
+    <description>Run Admin Tasks maintenance</description>
+    <description xml:lang="es">Ejecutar tareas de mantenimiento de Admin Tasks</description>
+    <message>Admin Tasks needs your password to clean, update or repair the system</message>
+    <message xml:lang="es">Admin Tasks necesita tu contraseña para limpiar, actualizar o reparar el sistema</message>
+    <icon_name>admin-tasks</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/admin-tasks</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--helper</annotate>
+  </action>
+</policyconfig>

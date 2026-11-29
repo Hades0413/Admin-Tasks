@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # El flujo de release lo reutiliza: no se publica nada que no pase estas pruebas.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Las mismas librerías que pide Tauri v2 en Ubuntu 24.04
+  TAURI_DEPS: >-
+    build-essential pkg-config file libwebkit2gtk-4.1-dev libssl-dev
+    libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev
+
+jobs:
+  frontend:
+    name: Interfaz (TypeScript + Vite)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with: { version: 12.23.0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Auditoría de dependencias (producción)
+        run: pnpm audit --prod --audit-level high
+
+  rust:
+    name: Backend (Rust)
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: src-tauri } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Dependencias del sistema
+        working-directory: .
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_DEPS
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { components: "clippy, rustfmt" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { workspaces: src-tauri }
+      # tauri-build necesita la interfaz compilada (frontendDist) para generar el binario
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with: { version: 12.23.0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24, cache: pnpm }
+      - name: Interfaz compilada
+        working-directory: .
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Formato
+        # applications.rs y uninstall.rs llevan #[rustfmt::skip] en app/mod.rs
+        run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests (incluye tests/permisos.rs: cada comando declarado, permitido y usado)
+        run: cargo test --locked
+
+  secrets:
+    name: Escaneo de secretos
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
