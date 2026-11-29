@@ -62,7 +62,7 @@ jobs:
         # applications.rs y uninstall.rs llevan #[rustfmt::skip] en app/mod.rs
         run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Tests (incluye tests/permisos.rs: cada comando declarado, permitido y usado)
+      - name: "Tests (incluye tests/permisos.rs: cada comando declarado, permitido y usado)"
         run: cargo test --locked
 
   secrets:
