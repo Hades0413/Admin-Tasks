@@ -721,10 +721,20 @@ mod tests {
     #[test]
     fn parses_only_whitelisted_tasks() {
         assert_eq!(RootTask::parse("apt-clean"), Ok(RootTask::AptClean));
-        assert_eq!(
-            RootTask::parse("smart:nvme0n1").map(|t| t.id()),
-            Ok("smart:nvme0n1".into())
-        );
+        // «smart:» solo acepta discos que existen: se usa uno de esta máquina
+        // (el CI no siempre tiene nvme0n1).
+        let disk = std::fs::read_dir("/sys/block")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| ["sd", "nvme", "vd"].iter().any(|p| n.starts_with(p)));
+        if let Some(disk) = disk {
+            assert_eq!(
+                RootTask::parse(&format!("smart:{disk}")).map(|t| t.id()),
+                Ok(format!("smart:{disk}"))
+            );
+        }
         assert_eq!(
             RootTask::parse("php-use:8.3").map(|t| t.id()),
             Ok("php-use:8.3".into())
