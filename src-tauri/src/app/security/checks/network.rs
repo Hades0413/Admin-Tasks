@@ -65,7 +65,13 @@ impl ExposedPorts {
         let owner = match (&s.container, &s.process, s.pid) {
             (Some(c), ..) => format!("contenedor {c}"),
             (None, Some(p), Some(pid)) => format!("{p} (PID {pid})"),
-            _ => "proceso de otro usuario/root".into(),
+            _ => match socket_user(s.protocol, s.port) {
+                Some(user) => match user_service(&user) {
+                    Some(what) => format!("{what} (usuario «{user}»)"),
+                    None => format!("proceso del usuario «{user}»"),
+                },
+                None => "proceso de otro usuario/root".into(),
+            },
         };
         let service = well_known(s.port)
             .map(|w| format!(" · {w}"))
@@ -126,12 +132,19 @@ impl SecurityCheck for ExposedPorts {
             );
         }
         if !other.is_empty() {
-            out.push(
-                Finding::new("exposed-other-ports", CAT_NETWORK, "Otros puertos abiertos")
+            let finding =
+                Finding::new("exposed-other-ports", CAT_NETWORK, "Otros puertos abiertos");
+            out.push(if ufw_blocks_incoming(ctx) {
+                finding
+                    .fail(Severity::Info, format!("{} puertos escuchan en la red, pero tu cortafuegos bloquea las conexiones entrantes", other.len()))
+                    .details(other)
+                    .remediation("No son accesibles desde fuera salvo que hayas añadido una regla de UFW que los permita. Solo hace falta actuar si no reconoces el servicio o no lo usas: en ese caso desactívalo (aparece al lado de cada puerto).")
+            } else {
+                finding
                     .fail(Severity::Low, format!("{} puertos adicionales escuchan en la red", other.len()))
                     .details(other)
-                    .remediation("Revisa que cada uno sea necesario; con UFW activo quedan bloqueados desde fuera salvo que los permitas."),
-            );
+                    .remediation("Sin cortafuegos activo, cualquier equipo de tu red puede conectarse a ellos. Activa UFW (ver «Cortafuegos») y desactiva los servicios que no reconozcas o no uses.")
+            });
         }
         if out.is_empty() {
             out.push(
@@ -185,4 +198,64 @@ impl SecurityCheck for DockerExposure {
                 .remediation("En docker-compose usa \"127.0.0.1:5432:5432\" en lugar de \"5432:5432\" y vuelve a levantar con `docker compose up -d`.")],
         }
     }
+}
+
+/// UFW activo y con la política de entrada en DROP/REJECT (conexiones entrantes bloqueadas).
+fn ufw_blocks_incoming(ctx: &ScanContext) -> bool {
+    let enabled = fs::read_to_string("/etc/ufw/ufw.conf").is_ok_and(|c| {
+        c.lines()
+            .any(|l| l.trim().eq_ignore_ascii_case("ENABLED=yes"))
+    });
+    let active = ctx
+        .system_unit("ufw.service")
+        .is_some_and(|u| u.is_active());
+    let deny = fs::read_to_string("/etc/default/ufw").is_ok_and(|c| {
+        c.lines().any(|l| {
+            let l = l.trim();
+            l.starts_with("DEFAULT_INPUT_POLICY=") && (l.contains("DROP") || l.contains("REJECT"))
+        })
+    });
+    enabled && active && deny
+}
+
+/// Usuario dueño de un socket (de /proc/net/*): sirve cuando el proceso es de otro
+/// usuario y no se puede ver su PID sin root.
+fn socket_user(protocol: &str, port: u16) -> Option<String> {
+    let file = match protocol {
+        "tcp" | "tcp4" => "/proc/net/tcp",
+        "tcp6" => "/proc/net/tcp6",
+        "udp" | "udp4" => "/proc/net/udp",
+        "udp6" => "/proc/net/udp6",
+        _ => return None,
+    };
+    let want = format!(":{port:04X}");
+    let uid = fs::read_to_string(file)
+        .ok()?
+        .lines()
+        .skip(1)
+        .find_map(|l| {
+            let cols: Vec<&str> = l.split_whitespace().collect();
+            (cols.get(1)?.ends_with(&want)).then(|| cols.get(7).map(|u| (*u).to_owned()))?
+        })?;
+    fs::read_to_string("/etc/passwd")
+        .ok()?
+        .lines()
+        .find_map(|l| {
+            let mut it = l.split(':');
+            let (name, _, id) = (it.next()?, it.next()?, it.next()?);
+            (id == uid).then(|| name.to_owned())
+        })
+}
+
+/// Qué es el servicio de un usuario de sistema conocido.
+fn user_service(user: &str) -> Option<&'static str> {
+    Some(match user {
+        "avahi" => "Avahi (mDNS: descubre impresoras y equipos de tu red)",
+        "systemd-resolve" => "resolución de nombres DNS (systemd-resolved)",
+        "systemd-timesync" => "hora de red (systemd-timesyncd)",
+        "cups" | "lp" => "impresión (CUPS)",
+        "colord" => "perfiles de color (colord)",
+        "gdm" => "pantalla de inicio de sesión (GDM)",
+        _ => return None,
+    })
 }

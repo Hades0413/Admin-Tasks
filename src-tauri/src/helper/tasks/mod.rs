@@ -34,6 +34,8 @@ pub enum RootTask {
     RotatedLogs,
     // ── Mantenimiento ──
     SystemUpdate,
+    /// `snap refresh`: snapd rechaza al usuario sin terminal («access denied»).
+    SnapRefresh,
     DpkgRepair,
     ResetFailed,
     Fstrim,
@@ -101,6 +103,7 @@ impl RootTask {
             "flatpak-unused" => Self::FlatpakUnused,
             "rotated-logs" => Self::RotatedLogs,
             "system-update" => Self::SystemUpdate,
+            "snap-refresh" => Self::SnapRefresh,
             "dpkg-repair" => Self::DpkgRepair,
             "reset-failed" => Self::ResetFailed,
             "fstrim" => Self::Fstrim,
@@ -181,6 +184,7 @@ impl RootTask {
             Self::FlatpakUnused => "flatpak-unused".into(),
             Self::RotatedLogs => "rotated-logs".into(),
             Self::SystemUpdate => "system-update".into(),
+            Self::SnapRefresh => "snap-refresh".into(),
             Self::DpkgRepair => "dpkg-repair".into(),
             Self::ResetFailed => "reset-failed".into(),
             Self::Fstrim => "fstrim".into(),
@@ -335,6 +339,7 @@ impl RootTask {
                 )
             }
             Self::SystemUpdate => system_update(),
+            Self::SnapRefresh => snap_refresh(),
             Self::DpkgRepair => {
                 let a = process::run(
                     "dpkg",
@@ -801,6 +806,7 @@ mod tests {
             "flatpak-unused",
             "rotated-logs",
             "system-update",
+            "snap-refresh",
             "dpkg-repair",
             "reset-failed",
             "fstrim",

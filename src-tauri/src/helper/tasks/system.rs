@@ -139,6 +139,20 @@ pub(super) fn system_update() -> (bool, String, String, Option<u64>) {
     (ok, msg.into(), log, Some(0))
 }
 
+/// Actualiza los snaps (botón «Actualizar» de Snap en la pestaña Actualizaciones).
+pub(super) fn snap_refresh() -> (bool, String, String, Option<u64>) {
+    if !process::exists("snap") {
+        return (false, "Snap no está instalado".into(), String::new(), None);
+    }
+    let out = process::run("snap", &["refresh"], 30 * MIN);
+    let msg = if out.success {
+        "Snaps actualizados"
+    } else {
+        "No se pudieron actualizar los snaps (ver detalle)"
+    };
+    (out.success, msg.into(), out.output, Some(0))
+}
+
 pub(super) const HARDENING_FILE: &str = "/etc/sysctl.d/99-admin-tasks-hardening.conf";
 
 pub(super) fn kernel_hardening() -> (bool, String, String, Option<u64>) {

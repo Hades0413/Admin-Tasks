@@ -43,6 +43,7 @@ enum UserTask {
     OldIdeVersions,
     OptLeftovers,
     PubCache,
+    ProjectDeps,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +176,15 @@ const DEFS: &[Def] = &[
         risk: Risk::Moderate,
         default_selected: false,
         executor: Executor::User(UserTask::PubCache),
+    },
+    Def {
+        id: "dev-project-deps",
+        title: "Dependencias de tus proyectos",
+        description: "node_modules, target, .venv, build, .gradle… de los proyectos de tus carpetas (Ajustes), solo si corresponden a su tipo (p. ej. node_modules con package.json). Se regeneran con npm/pnpm install, cargo build, pip install… Se saltan los proyectos abiertos en una terminal, editor o servidor de desarrollo.",
+        group: G_DEV,
+        risk: Risk::Moderate,
+        default_selected: false,
+        executor: Executor::User(UserTask::ProjectDeps),
     },
     Def {
         id: "docker-build-cache",
@@ -386,7 +396,10 @@ impl Cleanup {
                 let (size, note) = match d.executor {
                     Executor::Docker(kind) => match &docker_usage {
                         Some(u) => (docker_estimate(u, kind), None),
-                        None => (None, Some("Docker no está activo".to_owned())),
+                        None => (
+                            None,
+                            Some("Docker está apagado: arráncalo en Servicios de desarrollo para limpiarlo".to_owned()),
+                        ),
                     },
                     _ => estimates.get(d.id).cloned().unwrap_or((None, None)),
                 };
@@ -397,7 +410,9 @@ impl Cleanup {
                     group: d.group,
                     risk: d.risk,
                     requires_root: matches!(d.executor, Executor::Root(_)),
-                    default_selected: d.default_selected,
+                    // Con Docker apagado sus elementos no se pueden limpiar: desmarcados
+                    default_selected: d.default_selected
+                        && !(matches!(d.executor, Executor::Docker(_)) && docker_usage.is_none()),
                     size_bytes: size,
                     note,
                 }
@@ -450,6 +465,19 @@ impl Cleanup {
             let Executor::Docker(kind) = def.executor else {
                 continue;
             };
+            // Docker apagado (lo normal: arranca bajo demanda): se omite sin error
+            if self.docker.usage().await.is_err() {
+                let report = TaskReport {
+                    task: def.id.to_owned(),
+                    ok: true,
+                    message: format!("{}: omitido, Docker está apagado", def.title),
+                    freed_bytes: 0,
+                    output: String::new(),
+                };
+                on_report(&report);
+                reports.push(report);
+                continue;
+            }
             let report = match self.docker.prune(kind).await {
                 Ok(freed) => TaskReport {
                     task: def.id.to_owned(),
@@ -509,6 +537,12 @@ fn docker_estimate(u: &DockerUsage, kind: PruneKind) -> Option<u64> {
 fn user_paths(home: &Path, task: UserTask) -> Vec<PathBuf> {
     let cache = home.join(".cache");
     match task {
+        UserTask::ProjectDeps => {
+            crate::app::projects::dependency_dirs(&crate::app::settings::Settings::load())
+                .into_iter()
+                .map(|(_, target)| target)
+                .collect()
+        }
         UserTask::RegenerableCaches => REGENERABLE.iter().map(|d| cache.join(d)).collect(),
         UserTask::OldCache => vec![cache],
         UserTask::Trash => vec![
@@ -652,6 +686,19 @@ fn remove_paths(paths: &[PathBuf], dry_run: bool) -> u64 {
 }
 
 fn clean_user(home: &Path, task: UserTask, dry_run: bool) -> u64 {
+    if task == UserTask::ProjectDeps {
+        let deps = crate::app::projects::dependency_dirs(&crate::app::settings::Settings::load());
+        return deps
+            .iter()
+            .map(|(project, target)| {
+                if dry_run {
+                    crate::app::toolchains::dir_size_of(target)
+                } else {
+                    crate::app::projects::remove_artifact(project, target).unwrap_or(0)
+                }
+            })
+            .sum();
+    }
     let paths = user_paths(home, task);
     match task {
         UserTask::OldCache => {
@@ -761,6 +808,20 @@ fn estimate_local(home: &Path) -> HashMap<&'static str, Estimate> {
     let mut m: HashMap<&'static str, Estimate> = HashMap::new();
     for d in DEFS {
         let est = match d.executor {
+            Executor::User(UserTask::ProjectDeps) => {
+                let settings = crate::app::settings::Settings::load();
+                if settings.resolved_project_roots(home).is_empty() {
+                    (
+                        Some(0),
+                        Some(
+                            "No existe ninguna de tus carpetas de proyectos: añádelas en Ajustes"
+                                .to_owned(),
+                        ),
+                    )
+                } else {
+                    (Some(clean_user(home, UserTask::ProjectDeps, true)), None)
+                }
+            }
             Executor::User(task) => (Some(clean_user(home, task, true)), None),
             Executor::Root(task) => estimate_root(task),
             Executor::Docker(_) => continue,

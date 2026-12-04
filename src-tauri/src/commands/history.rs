@@ -14,7 +14,7 @@ use crate::infra::privileged;
 use crate::infra::systemd::UnitName;
 use crate::state::AppState;
 
-async fn root_one(app: &AppHandle, task: String) -> AppResult<TaskReport> {
+pub(super) async fn root_one(app: &AppHandle, task: String) -> AppResult<TaskReport> {
     let mut reports = privileged::run_root_tasks(&[task], |r| {
         let _ = app.emit(PROGRESS_EVENT, r);
     })

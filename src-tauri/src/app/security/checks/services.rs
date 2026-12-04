@@ -141,15 +141,33 @@ impl SecurityCheck for SshServer {
                     .pass(format!("SSH {} y solo con claves", state_label(unit))),
             ];
         }
-        vec![self
-            .finding()
-            .fail(Severity::High, "SSH está activo con opciones inseguras")
-            .details(issues)
-            .remediation("Crea /etc/ssh/sshd_config.d/10-hardening.conf con «PasswordAuthentication no» y «PermitRootLogin no».")
-            .commands([
-                "printf 'PasswordAuthentication no\\nPermitRootLogin no\\n' | sudo tee /etc/ssh/sshd_config.d/10-hardening.conf",
-                "sudo systemctl reload ssh",
-            ])]
+        // Quitar las contraseñas sin una clave autorizada deja fuera a quien entra por SSH
+        let has_keys =
+            std::fs::read_to_string(ctx.home.join(".ssh/authorized_keys")).is_ok_and(|c| {
+                c.lines()
+                    .any(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+            });
+        let remediation = if has_keys {
+            "Ya entras con clave (tienes ~/.ssh/authorized_keys), así que puedes desactivar las contraseñas: \
+             crea /etc/ssh/sshd_config.d/10-hardening.conf con «PasswordAuthentication no» y «PermitRootLogin no». \
+             Si no usas este equipo como servidor SSH, es más sencillo desactivarlo."
+        } else {
+            "No tienes ninguna clave autorizada (~/.ssh/authorized_keys): si desactivas las contraseñas no podrás \
+             entrar por SSH. Si no usas este equipo como servidor SSH, desactívalo. Si lo usas, primero copia tu clave \
+             desde el equipo con el que entras (ssh-copy-id usuario@este-equipo) y después aplica el endurecimiento."
+        };
+        let mut commands = vec!["sudo systemctl disable --now ssh".to_owned()];
+        if has_keys {
+            commands.push("printf 'PasswordAuthentication no\\nPermitRootLogin no\\n' | sudo tee /etc/ssh/sshd_config.d/10-hardening.conf".into());
+            commands.push("sudo systemctl reload ssh".into());
+        }
+        vec![
+            self.finding()
+                .fail(Severity::High, "SSH está activo con opciones inseguras")
+                .details(issues)
+                .remediation(remediation)
+                .commands(commands),
+        ]
     }
 }
 

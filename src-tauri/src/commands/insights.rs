@@ -9,7 +9,7 @@ use crate::app::updates::{self, UpdateSource};
 use crate::error::AppResult;
 use crate::helper::TaskReport;
 use crate::state::AppState;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 #[tauri::command]
 pub async fn get_health_summary() -> AppResult<HealthSummary> {
@@ -32,9 +32,19 @@ pub async fn check_updates(max_age_secs: Option<u64>) -> Vec<UpdateSource> {
 
 /// Actualiza Flatpak, Snap, mise o rustup (apt usa la acción «system-update»).
 #[tauri::command]
-pub async fn run_update(state: State<'_, AppState>, id: String) -> AppResult<TaskReport> {
+pub async fn run_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<TaskReport> {
     let _guard = state.try_maintenance()?;
     tracing::info!(%id, "actualización");
+    if id == "snap" {
+        // snapd rechaza «snap refresh» sin terminal: va por la tarea cerrada del
+        // ayudante, que pide la contraseña con polkit.
+        updates::invalidate_cache();
+        return super::history::root_one(&app, "snap-refresh".into()).await;
+    }
     updates::update(&id).await
 }
 

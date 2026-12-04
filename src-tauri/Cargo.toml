@@ -1,6 +1,6 @@
 [package]
 name = "admin-tasks"
-version = "1.0.0"
+version = "1.0.1"
 description = "Administrador de tareas, servicios de desarrollo y auditoría de seguridad para Ubuntu"
 edition = "2024"
 rust-version = "1.90"

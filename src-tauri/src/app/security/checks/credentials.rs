@@ -100,7 +100,7 @@ impl SecurityCheck for SshKeys {
                 self.finding()
                     .fail(Severity::High, format!("{} claves privadas sin passphrase", plain.len()))
                     .details(plain)
-                    .remediation("Si alguien copia la clave puede usarla directamente. Añade una passphrase; gnome-keyring la recordará en tu sesión.")
+                    .remediation("Si alguien copia la clave puede usarla directamente. Añade una passphrase: no tendrás que escribirla cada vez, tu agente SSH (el de GNOME, KeePassXC u ssh-agent) la recuerda durante la sesión.")
                     .commands(cmds),
             );
         }
@@ -491,7 +491,7 @@ impl SecurityCheck for SensitiveFiles {
                 out.push(
                     Finding::new("docker-plain-auth", CAT_CREDENTIALS, "Credenciales de registros Docker")
                         .fail(Severity::Medium, "~/.docker/config.json guarda usuario y contraseña solo en base64")
-                        .remediation("Instala docker-credential-secretservice y añade \"credsStore\": \"secretservice\"; luego `docker logout` y `docker login`."),
+                        .remediation("Instala el ayudante de credenciales (paquete golang-docker-credential-helpers), añade «\"credsStore\": \"secretservice\"» a ~/.docker/config.json y vuelve a iniciar sesión con `docker logout` y `docker login`: la contraseña pasa al llavero cifrado."),
                 );
             }
         }

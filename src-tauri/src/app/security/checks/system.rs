@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{CAT_SYSTEM, meta};
 use crate::app::security::{ScanContext, SecurityCheck};
@@ -14,6 +14,94 @@ pub struct SecureBoot;
 const SECURE_BOOT_VAR: &str =
     "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 
+const SETUP_MODE_VAR: &str =
+    "/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+const MOK_DER: &str = "/var/lib/shim-signed/mok/MOK.der";
+
+/// Variable EFI booleana (4 bytes de atributos + 1 byte de valor).
+fn efi_flag(path: &str) -> Option<bool> {
+    fs::read(path).ok().and_then(|b| b.get(4).map(|v| *v == 1))
+}
+
+/// Salida de un programa con argumentos fijos (vacía si falla).
+fn output_of(program: &str, args: &[&str]) -> String {
+    std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map(|o| {
+            let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+            s.push_str(&String::from_utf8_lossy(&o.stderr));
+            s
+        })
+        .unwrap_or_default()
+}
+
+/// Nombre legible del producto al que pertenece un módulo de terceros.
+fn module_product(name: &str) -> &'static str {
+    match name {
+        n if n.starts_with("vbox") => "VirtualBox",
+        n if n.starts_with("nvidia") => "NVIDIA",
+        n if n.starts_with("v4l2loopback") => "cámara virtual (OBS)",
+        n if n.starts_with("zfs") || n == "spl" => "ZFS",
+        n if n.starts_with("wl") => "Wi-Fi Broadcom",
+        n if n.starts_with("vmw") || n.starts_with("vmmon") || n.starts_with("vmnet") => "VMware",
+        _ => "módulo de terceros",
+    }
+}
+
+/// Módulos del kernel instalados fuera de los paquetes de Ubuntu (misc/updates/extra)
+/// y si están firmados: con Secure Boot, los que no lo estén no se cargan.
+fn third_party_modules() -> Vec<(String, Option<String>)> {
+    let Ok(release) = fs::read_to_string("/proc/sys/kernel/osrelease") else {
+        return Vec::new();
+    };
+    let base = PathBuf::from("/lib/modules").join(release.trim());
+    let mut files = Vec::new();
+    for sub in ["misc", "updates", "extra", "updates/dkms"] {
+        for e in fs::read_dir(base.join(sub)).into_iter().flatten().flatten() {
+            let p = e.path();
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if name.contains(".ko") {
+                files.push(p);
+            }
+        }
+    }
+    let mut out: Vec<(String, Option<String>)> = files
+        .iter()
+        .map(|p| {
+            let name = p
+                .file_name()
+                .map(|n| {
+                    n.to_string_lossy()
+                        .split(".ko")
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+                .unwrap_or_default();
+            let signer = output_of(
+                "/usr/sbin/modinfo",
+                &["-F", "signer", &p.display().to_string()],
+            );
+            let signer = signer
+                .lines()
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            (name, signer)
+        })
+        .collect();
+    out.sort();
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
 impl SecurityCheck for SecureBoot {
     meta!("secure-boot", CAT_SYSTEM, "Secure Boot");
 
@@ -23,16 +111,97 @@ impl SecurityCheck for SecureBoot {
             return vec![f.fail(
                 Severity::Medium,
                 "El sistema arranca en modo BIOS heredado, sin Secure Boot",
-            )];
+            )
+            .remediation("Secure Boot necesita arranque UEFI. Cambiar de BIOS heredado a UEFI suele exigir reinstalar el sistema, así que planifícalo para el próximo formateo.")];
         }
-        match fs::read(SECURE_BOOT_VAR) {
-            // 4 bytes de atributos + 1 byte de valor.
-            Ok(bytes) if bytes.get(4) == Some(&1) => vec![f.pass("Secure Boot está activado")],
-            Ok(_) => vec![f
-                .fail(Severity::High, "Secure Boot está desactivado: un bootkit podría cargarse antes que el sistema")
-                .remediation("Actívalo en la BIOS/UEFI (restaurando las claves de fábrica). Ubuntu arranca con shim firmado.")
-                .commands(["mokutil --sb-state"])],
-            Err(_) => vec![f.error("No se pudo leer la variable EFI SecureBoot")],
+        match efi_flag(SECURE_BOOT_VAR) {
+            Some(true) => vec![f.pass("Secure Boot está activado")],
+            Some(false) => {
+                // Qué dejaría de funcionar al activarlo y en qué orden prepararlo
+                let modules = third_party_modules();
+                let unsigned: Vec<&String> = modules
+                    .iter()
+                    .filter(|(_, s)| s.is_none())
+                    .map(|(n, _)| n)
+                    .collect();
+                let mut details: Vec<String> = modules
+                    .iter()
+                    .map(|(n, signer)| match signer {
+                        Some(s) => {
+                            format!("{n} ({}): firmado por «{s}», funcionará", module_product(n))
+                        }
+                        None => format!(
+                            "{n} ({}): SIN FIRMA, no se cargará con Secure Boot",
+                            module_product(n)
+                        ),
+                    })
+                    .collect();
+                let setup_mode = efi_flag(SETUP_MODE_VAR) == Some(true);
+                if setup_mode {
+                    details.push("El firmware está en «modo configuración»: no tiene claves de Secure Boot cargadas".into());
+                }
+
+                let mut steps: Vec<String> = Vec::new();
+                let mut commands: Vec<String> = vec!["mokutil --sb-state".into()];
+                if !unsigned.is_empty() {
+                    let mok = if Path::new(MOK_DER).exists() {
+                        let t = output_of("/usr/bin/mokutil", &["--test-key", MOK_DER]);
+                        Some(t.contains("already enrolled"))
+                    } else {
+                        None
+                    };
+                    if mok.is_none() {
+                        steps.push("Crea tu clave para firmar módulos (MOK).".into());
+                        commands.push("sudo update-secureboot-policy --new-key".into());
+                    }
+                    if mok != Some(true) {
+                        steps.push("Inscribe tu clave para firmar módulos (MOK) en el firmware: el comando pide una contraseña de un solo uso; al reiniciar, en la pantalla azul de MokManager elige «Enroll MOK» y escríbela.".into());
+                        commands.push(format!("sudo mokutil --import {MOK_DER}"));
+                    }
+                }
+                let products: HashSet<&str> = unsigned.iter().map(|n| module_product(n)).collect();
+                // DKMS firma al compilar si existe la clave MOK: se puede hacer ya
+                if products.iter().any(|p| *p != "VirtualBox") {
+                    steps.push("Vuelve a compilar los módulos de DKMS para que queden firmados con esa clave.".into());
+                    commands.push("sudo dkms autoinstall".into());
+                }
+                if setup_mode {
+                    steps.push("En la BIOS/UEFI restaura las claves de fábrica («Restore Factory Keys» o «Install default Secure Boot keys»).".into());
+                }
+                steps.push("Activa Secure Boot en la BIOS/UEFI. Ubuntu arranca igual: su cargador (shim) está firmado.".into());
+                // VirtualBox solo firma sus módulos cuando Secure Boot ya está activo
+                // (vboxdrv.sh: HAVE_SEC_BOOT), así que va después
+                if products.contains("VirtualBox") {
+                    steps.push("Ya con Secure Boot activo, recompila VirtualBox: firmará sus módulos con tu clave (hasta entonces no podrá arrancar máquinas virtuales).".into());
+                    commands.push("sudo /sbin/vboxconfig".into());
+                }
+                let remediation = if steps.len() == 1 {
+                    steps.remove(0)
+                } else {
+                    steps
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| format!("{}. {s}", i + 1))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                let summary = if unsigned.is_empty() {
+                    "Secure Boot está desactivado: un bootkit podría cargarse antes que el sistema"
+                        .to_owned()
+                } else {
+                    format!(
+                        "Secure Boot está desactivado. Antes de activarlo hay que firmar {} módulo(s) o dejarán de funcionar",
+                        unsigned.len()
+                    )
+                };
+                vec![
+                    f.fail(Severity::High, summary)
+                        .details(details)
+                        .remediation(remediation)
+                        .commands(commands),
+                ]
+            }
+            None => vec![f.error("No se pudo leer la variable EFI SecureBoot")],
         }
     }
 }
@@ -526,27 +695,92 @@ fn shell_path() -> String {
         .unwrap_or_else(fallback)
 }
 
-/// Líneas de los archivos de la shell que mencionan una ruta (para decir dónde corregirla).
-fn where_defined(dir: &str, home: &std::path::Path) -> Option<String> {
+/// Archivos donde se suele añadir algo al PATH (relativos a HOME o absolutos).
+const PATH_SOURCES_HOME: &[&str] = &[
+    ".bashrc",
+    ".profile",
+    ".bash_profile",
+    ".bash_login",
+    ".zshrc",
+    ".zprofile",
+    ".config/mise/config.toml",
+    ".mise.toml",
+];
+/// Carpetas cuyos archivos también se cargan (configuración repartida).
+const PATH_SOURCE_DIRS_HOME: &[&str] = &[".config/bash", ".bashrc.d", ".config/environment.d"];
+const PATH_SOURCES_SYSTEM: &[&str] = &["/etc/environment", "/etc/profile", "/etc/bash.bashrc"];
+
+/// Dónde se añade una ruta al PATH: «~/archivo:línea», «mise» o `None`.
+pub(crate) fn where_defined(dir: &str, home: &std::path::Path) -> Option<String> {
     let home_s = home.display().to_string();
+    // Lo que instala mise vive en su carpeta de datos: lo añade su activación
+    if dir.starts_with(&format!("{home_s}/.local/share/mise/")) {
+        return Some("mise".into());
+    }
+    let rel = dir.strip_prefix(&home_s).unwrap_or(dir);
     let variants = [
         dir.to_owned(),
-        dir.replace(&home_s, "$HOME"),
-        dir.replace(&home_s, "~"),
+        format!("$HOME{rel}"),
+        format!("${{HOME}}{rel}"),
+        format!("~{rel}"),
+        format!("{{{{env.HOME}}}}{rel}"), // plantilla de mise
     ];
-    for rc in [".bashrc", ".profile", ".bash_profile", ".zshrc"] {
-        let Ok(content) = fs::read_to_string(home.join(rc)) else {
+    let mut files: Vec<PathBuf> = PATH_SOURCES_HOME.iter().map(|f| home.join(f)).collect();
+    for d in PATH_SOURCE_DIRS_HOME {
+        let mut entries: Vec<PathBuf> = fs::read_dir(home.join(d))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        files.extend(entries);
+    }
+    files.extend(PATH_SOURCES_SYSTEM.iter().map(PathBuf::from));
+    let mut profile_d: Vec<PathBuf> = fs::read_dir("/etc/profile.d")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    profile_d.sort();
+    files.extend(profile_d);
+
+    for file in files {
+        let Ok(content) = fs::read_to_string(&file) else {
             continue;
         };
         for (i, line) in content.lines().enumerate() {
             if !line.trim_start().starts_with('#')
                 && variants.iter().any(|v| line.contains(v.as_str()))
             {
-                return Some(format!("~/{rc}:{}", i + 1));
+                let shown = file.display().to_string().replacen(&home_s, "~", 1);
+                return Some(format!("{shown}:{}", i + 1));
             }
         }
     }
     None
+}
+
+/// Carpetas de SDK que se crean al instalarlos (no son restos de nada).
+fn pending_sdk(dir: &str) -> bool {
+    [
+        "/Android/Sdk",
+        "/.pub-cache",
+        "/flutter/",
+        "/go/bin",
+        "/.dotnet/tools",
+        "/.cargo/bin",
+    ]
+    .iter()
+    .any(|m| dir.contains(m))
+}
+
+/// Bloque que se añade a ~/.bashrc para quitar las entradas repetidas en cada prompt.
+pub(crate) const DEDUPE_MARK: &str = "# >>> Admin Tasks: PATH sin entradas repetidas >>>";
+
+fn bashrc_has_dedupe(home: &std::path::Path) -> bool {
+    fs::read_to_string(home.join(".bashrc")).is_ok_and(|c| c.contains(DEDUPE_MARK))
 }
 
 impl SecurityCheck for PathHijack {
@@ -557,15 +791,21 @@ impl SecurityCheck for PathHijack {
         let mut dangerous = Vec::new();
         let mut missing = Vec::new();
         let mut seen = HashSet::new();
-        let mut duplicates = 0;
+        let mut repeated: Vec<(&str, usize)> = Vec::new();
         for entry in path.split(':') {
             if !seen.insert(entry) {
-                duplicates += 1;
+                match repeated.iter_mut().find(|(e, _)| *e == entry) {
+                    Some((_, n)) => *n += 1,
+                    None => repeated.push((entry, 2)),
+                }
                 continue;
             }
             if entry.is_empty() || !entry.starts_with('/') {
                 dangerous.push(format!(
-                    "{entry:?}: ruta relativa (ejecuta binarios del directorio actual)"
+                    "{entry:?}: ruta relativa (ejecuta binarios del directorio actual){}",
+                    where_defined(entry, &ctx.home)
+                        .map(|l| format!(", añadida en {l}"))
+                        .unwrap_or_default()
                 ));
                 continue;
             }
@@ -573,13 +813,26 @@ impl SecurityCheck for PathHijack {
                 Ok(meta) => {
                     let mode = meta.permissions().mode();
                     if mode & 0o002 != 0 && mode & 0o1000 == 0 {
-                        dangerous.push(format!("{entry}: escribible por cualquier usuario"));
+                        dangerous.push(format!(
+                            "{entry}: escribible por cualquier usuario{}",
+                            where_defined(entry, &ctx.home)
+                                .map(|l| format!(", añadida en {l}"))
+                                .unwrap_or_default()
+                        ));
                     }
                 }
-                Err(_) => missing.push(match where_defined(entry, &ctx.home) {
-                    Some(loc) => format!("{entry} (añadida en {loc})"),
-                    None => entry.to_owned(),
-                }),
+                Err(_) => {
+                    let sdk = if pending_sdk(entry) {
+                        ", SDK aún sin instalar"
+                    } else {
+                        ""
+                    };
+                    missing.push(match where_defined(entry, &ctx.home) {
+                        Some(loc) => format!("{entry} (añadida en {loc}{sdk})"),
+                        None if sdk.is_empty() => entry.to_owned(),
+                        None => format!("{entry} ({})", &sdk[2..]),
+                    });
+                }
             }
         }
         let mut out = Vec::new();
@@ -588,22 +841,55 @@ impl SecurityCheck for PathHijack {
                 self.finding()
                     .fail(Severity::High, "El PATH permite suplantar comandos")
                     .details(dangerous)
-                    .remediation("Elimina esas entradas de ~/.bashrc / ~/.profile."),
+                    .remediation("Quita esas entradas donde se añaden (indicado en cada una): cualquiera que pueda escribir en ellas puede poner un «ls» o «sudo» falso que tú ejecutarías sin saberlo."),
             );
         }
         if !missing.is_empty() {
+            let all_sdk = missing.iter().all(|m| m.contains("SDK aún sin instalar"));
             out.push(
                 Finding::new("path-missing", CAT_SYSTEM, "Carpetas inexistentes en PATH")
-                    .fail(Severity::Low, format!("{} carpetas del PATH no existen (restos de programas desinstalados)", missing.len()))
+                    .fail(
+                        Severity::Low,
+                        if all_sdk {
+                            format!("{} carpetas del PATH son de SDK que aún no has instalado", missing.len())
+                        } else {
+                            format!("{} carpetas del PATH no existen (programas desinstalados o aún sin instalar)", missing.len())
+                        },
+                    )
                     .details(missing)
-                    .remediation("Borra esas líneas de tu ~/.bashrc. Si alguna carpeta llegara a crearse, los comandos que contenga tendrían prioridad sobre los del sistema."),
+                    .remediation(
+                        "Si es de un SDK que vas a instalar (p. ej. Android), instálalo y desaparece. \
+                         Si es de algo que ya no usas, quita la línea donde se añade (indicada en cada ruta). \
+                         Mientras no exista no hace nada, pero si alguien la creara, sus comandos tendrían \
+                         prioridad sobre los del sistema.",
+                    ),
             );
         }
-        if duplicates > 0 {
-            out.push(
-                Finding::new("path-duplicates", CAT_SYSTEM, "Entradas duplicadas en PATH")
-                    .fail(Severity::Low, format!("{duplicates} entradas repetidas (se añaden varias veces en ~/.bashrc o ~/.profile)")),
-            );
+        if !repeated.is_empty() {
+            let total: usize = repeated.iter().map(|(_, n)| n - 1).sum();
+            let details: Vec<String> = repeated
+                .iter()
+                .map(|(e, n)| match where_defined(e, &ctx.home) {
+                    Some(loc) if loc == "mise" => format!(
+                        "{e} — {n} veces (la añade mise, una vez por cada versión instalada de la misma herramienta)"
+                    ),
+                    Some(loc) => format!("{e} — {n} veces (la añade {loc})"),
+                    None => format!("{e} — {n} veces"),
+                })
+                .collect();
+            let mut finding = Finding::new("path-duplicates", CAT_SYSTEM, "Entradas duplicadas en PATH")
+                .fail(Severity::Low, format!("{total} entradas repetidas en el PATH"))
+                .details(details)
+                .remediation(
+                    "No es un riesgo: solo alarga el PATH. Suele pasar cuando un archivo se carga dos veces \
+                     o cuando una herramienta (como mise con varias versiones) añade la misma carpeta varias veces. \
+                     «Quitar duplicados» añade a ~/.bashrc un bloque que las limpia en cada terminal \
+                     (para deshacerlo, borra ese bloque).",
+                );
+            if ctx.home.join(".bashrc").exists() && !bashrc_has_dedupe(&ctx.home) {
+                finding = finding.fix("path-dedupe", "Quitar duplicados");
+            }
+            out.push(finding);
         }
         if out.is_empty() {
             out.push(

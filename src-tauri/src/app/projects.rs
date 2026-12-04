@@ -488,6 +488,44 @@ pub fn clean(settings: &Settings, path: &str, names: &[String]) -> AppResult<Vec
     Ok(reports)
 }
 
+/// Carpetas de los procesos del usuario (terminales, editores, servidores de
+/// desarrollo): un proyecto abierto no se limpia, para no romper un `pnpm dev`.
+fn dirs_in_use() -> Vec<PathBuf> {
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+        })
+        .filter_map(|e| fs::read_link(e.path().join("cwd")).ok())
+        .collect()
+}
+
+/// Artefactos regenerables de todos los proyectos detectados (los mismos que
+/// limpia la pestaña Proyectos), salvo los de proyectos en uso.
+/// Devuelve (proyecto, carpeta del artefacto).
+pub fn dependency_dirs(settings: &Settings) -> Vec<(PathBuf, PathBuf)> {
+    let in_use = dirs_in_use();
+    project_paths(settings)
+        .into_iter()
+        .filter(|p| !in_use.iter().any(|cwd| cwd.starts_with(p)))
+        .flat_map(|p| {
+            artifact_dirs(&p)
+                .into_iter()
+                .map(move |(_, target)| (p.clone(), target))
+        })
+        .collect()
+}
+
+/// Borra un artefacto de un proyecto (comprueba que esté dentro de él).
+pub fn remove_artifact(project: &Path, target: &Path) -> AppResult<u64> {
+    toolchains::remove_dir_within(target, project)
+}
+
 fn mise_binary() -> Option<PathBuf> {
     let home = dirs::home_dir().unwrap_or_default();
     [PathBuf::from("/usr/bin/mise"), home.join(".local/bin/mise")]
@@ -667,5 +705,42 @@ mod machine {
                     .collect::<Vec<_>>(),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod dependency_tests {
+    use super::*;
+
+    #[test]
+    fn only_artifacts_that_match_the_project_type() {
+        let root = std::env::temp_dir().join(format!("at-deps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        // Proyecto Node: node_modules (sí) y build sin build.gradle/pubspec… (no)
+        let web = root.join("web");
+        fs::create_dir_all(web.join("node_modules/lib")).unwrap();
+        fs::write(web.join("node_modules/lib/index.js"), "x".repeat(1000)).unwrap();
+        fs::create_dir_all(web.join("build")).unwrap();
+        fs::write(web.join("package.json"), "{}").unwrap();
+        // Carpeta suelta con node_modules pero sin package.json: no es proyecto Node
+        fs::create_dir_all(root.join("suelto/node_modules")).unwrap();
+        fs::write(root.join("suelto/README.md"), "hola").unwrap();
+
+        let settings = Settings {
+            project_roots: vec![root.display().to_string()],
+            ..Settings::default()
+        };
+        let deps = dependency_dirs(&settings);
+        let names: Vec<String> = deps
+            .iter()
+            .map(|(_, t)| t.strip_prefix(&root).unwrap().display().to_string())
+            .collect();
+        assert_eq!(names, ["web/node_modules"]);
+
+        let (project, target) = &deps[0];
+        assert!(remove_artifact(project, target).unwrap() >= 1000);
+        assert!(!target.exists());
+        assert!(web.join("build").exists() && web.join("package.json").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -138,6 +138,7 @@ pub async fn apply(
             ))
         }
         "history-clean" => tokio::task::spawn_blocking(move || clean_histories(&home)).await?,
+        "path-dedupe" => tokio::task::spawn_blocking(move || path_dedupe(&home)).await?,
         "disable-unneeded" => disable_unneeded(systemd).await,
         "remote-access-off" => {
             disable_units(
@@ -294,4 +295,85 @@ async fn disable_unneeded(systemd: &SystemdClient) -> AppResult<TaskReport> {
         true,
         format!("Desactivados y detenidos: {}", names.join(", ")),
     ))
+}
+
+/// Añade a ~/.bashrc (al final, una sola vez) un bloque que quita las entradas
+/// repetidas del PATH al abrir la terminal y en cada prompt: algunas herramientas
+/// (mise con varias versiones) las vuelven a añadir desde su propio hook.
+fn path_dedupe(home: &Path) -> AppResult<TaskReport> {
+    use crate::app::security::checks::system::DEDUPE_MARK;
+    let rc = home.join(".bashrc");
+    let content = fs::read_to_string(&rc).unwrap_or_default();
+    if content.contains(DEDUPE_MARK) {
+        return Ok(report("path-dedupe", true, "Ya estaba activado".into()));
+    }
+    let block = format!(
+        "\n{DEDUPE_MARK}\n\
+         # Quita las entradas repetidas del PATH (lo añadió Admin Tasks; para\n\
+         # deshacerlo, borra este bloque).\n\
+         __admin_tasks_path_dedupe() {{\n\
+         \x20 local out=\"\" dir IFS=:\n\
+         \x20 for dir in $PATH; do\n\
+         \x20   [ -n \"$dir\" ] || continue\n\
+         \x20   case \":$out:\" in *\":$dir:\"*) ;; *) out=\"${{out:+$out:}}$dir\" ;; esac\n\
+         \x20 done\n\
+         \x20 PATH=\"$out\"\n\
+         }}\n\
+         __admin_tasks_path_dedupe\n\
+         case \";${{PROMPT_COMMAND:-}};\" in\n\
+         \x20 *\";__admin_tasks_path_dedupe;\"*) ;;\n\
+         \x20 *) PROMPT_COMMAND=\"${{PROMPT_COMMAND:+$PROMPT_COMMAND;}}__admin_tasks_path_dedupe\" ;;\n\
+         esac\n\
+         # <<< Admin Tasks: PATH sin entradas repetidas <<<\n"
+    );
+    // Se escribe a través del enlace si ~/.bashrc es un symlink (p. ej. dotfiles)
+    let mut new = content;
+    new.push_str(&block);
+    fs::write(&rc, new)?;
+    Ok(report(
+        "path-dedupe",
+        true,
+        "Listo: las terminales nuevas tendrán el PATH sin repetidos (bloque añadido al final de ~/.bashrc)".into(),
+    ))
+}
+
+#[cfg(test)]
+mod path_dedupe_tests {
+    use super::*;
+
+    #[test]
+    fn writes_valid_bash_block_once() {
+        let home = std::env::temp_dir().join(format!("at-dedupe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(".bashrc"), "# rc de prueba\n").unwrap();
+        assert!(path_dedupe(&home).unwrap().ok);
+        assert!(path_dedupe(&home).unwrap().message.contains("Ya estaba"));
+        let rc = fs::read_to_string(home.join(".bashrc")).unwrap();
+        assert_eq!(
+            rc.matches(crate::app::security::checks::system::DEDUPE_MARK)
+                .count(),
+            1
+        );
+        // bash -n: sintaxis; y ejecutado: quita repetidos y conserva el orden
+        let rcp = home.join(".bashrc");
+        let ok = std::process::Command::new("bash")
+            .arg("-n")
+            .arg(&rcp)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let out = std::process::Command::new("bash")
+            .args([
+                "-c",
+                &format!(
+                    "PATH=/a:/b:/a:/c:/b; . {}; printf %s \"$PATH\"",
+                    rcp.display()
+                ),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "/a:/b:/c");
+        let _ = fs::remove_dir_all(&home);
+    }
 }

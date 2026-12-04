@@ -2,6 +2,32 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versiones según [SemVer](https://semver.org/lang/es/).
 
+## [1.0.1] - 2026-12-04
+
+### Corregido
+- **Actualizar Snap** fallaba con «access denied (intente con sudo)», tanto en su botón como en
+  «Actualizar todo»: snapd rechaza `snap refresh` sin terminal. Ahora va por una tarea cerrada del
+  ayudante (`snap-refresh`) que pide la contraseña con polkit.
+- **Mantenimiento → Limpieza** mostraba errores con Docker apagado (lo normal: arranca bajo demanda).
+  Sus elementos salen desmarcados con una nota, y si se marcan se omiten sin error.
+
+### Añadido
+- **Mantenimiento → «Dependencias de tus proyectos»**: borra de una vez node_modules, target, .venv, build,
+  .gradle… de todos los proyectos de tus carpetas (los mismos criterios que la pestaña Proyectos: solo si
+  corresponden al tipo de proyecto). Se salta los proyectos abiertos en una terminal, editor o servidor de
+  desarrollo. Desmarcado por defecto.
+
+### Mejorado: recomendaciones de Seguridad con contexto
+- **Secure Boot**: analiza los módulos del kernel de terceros (VirtualBox, DKMS…), dice cuáles dejarían de
+  funcionar, si tu clave MOK está inscrita y si el firmware está en modo configuración, y da los pasos en el
+  orden correcto (VirtualBox solo firma sus módulos con Secure Boot ya activo).
+- **PATH**: indica dónde se añade cada ruta (también en `~/.config/bash/`, `~/.bashrc.d/`, mise,
+  `environment.d` y `/etc`), distingue SDK aún sin instalar de restos de programas, lista cada duplicado y
+  ofrece «Quitar duplicados».
+- **Puertos**: identifica el servicio aunque sea de otro usuario (p. ej. Avahi) y, con el cortafuegos
+  bloqueando las entradas, lo marca como informativo.
+- **SSH**: solo recomienda desactivar las contraseñas si ya tienes una clave autorizada (si no, te quedarías fuera).
+
 ## [1.0.0] - 2026-11-29
 
 Primera versión pública.
@@ -24,4 +50,5 @@ Primera versión pública.
   permisos de Tauri), auditoría de dependencias y escaneo de secretos.
 - Release automática del `.deb` con sumas SHA-256 y procedencia firmada (Sigstore).
 
+[1.0.1]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.1
 [1.0.0]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.0
