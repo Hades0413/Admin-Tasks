@@ -12,7 +12,7 @@ crate-type = ["rlib"]
 
 [dependencies]
 base64 = "0.23.1"
-bollard = "0.21.1"
+bollard = "0.22.0"
 dirs = "7.0.0"
 futures-util = "0.3.34"
 libc = "0.2.191"
