@@ -34,6 +34,9 @@ fn removable_roots(tool: &str) -> Vec<PathBuf> {
 }
 
 pub async fn perform(tool: &str, action: ToolAction, target: &str) -> AppResult<TaskReport> {
+    if tool == "mise" && action == ToolAction::Prune {
+        return prune_mise().await;
+    }
     if action != ToolAction::Uninstall {
         return Err(unsupported(tool, action));
     }
@@ -238,6 +241,10 @@ impl Toolchain for Mise {
         if !root.exists() {
             return None;
         }
+        let old: Vec<PathBuf> = super::mise::scheduled_for_pruning()
+            .into_iter()
+            .map(|(_, _, p)| p)
+            .collect();
         let versions: Vec<VersionInfo> = subdirs(&root)
             .iter()
             // Node, Java y Python tienen su propia tarjeta (con cambio de versión).
@@ -247,16 +254,25 @@ impl Toolchain for Mise {
                 subdirs(tool)
                     .into_iter()
                     .filter(|d| !fs::symlink_metadata(d).is_ok_and(|m| m.file_type().is_symlink()))
-                    .map(move |d| {
+                    .map(|d| {
                         let v = file_name(&d);
-                        version_entry(&d, format!("{t} {v}"), v, true)
+                        let mut e = version_entry(&d, format!("{t} {v}"), v, true);
+                        if old.contains(&d) {
+                            e.outdated = true;
+                            e.extra =
+                                vec!["Ya tienes una más nueva · mise la borra sola en 24 h".into()];
+                        }
+                        e
                     })
+                    .collect::<Vec<_>>()
             })
             .collect();
+        let outdated_count = versions.iter().filter(|v| v.outdated).count();
         Some(ToolchainInfo {
             id: "mise",
             name: "mise",
             manager: "mise".into(),
+            outdated_count,
             notes: if versions.is_empty() {
                 vec!["mise está instalado pero sin herramientas. Úsalo con «mise use -g node@22», por ejemplo.".into()]
             } else {
@@ -266,4 +282,40 @@ impl Toolchain for Mise {
             ..Default::default()
         })
     }
+}
+
+/// «Quitar antiguas» de la tarjeta mise: desinstala con mise los parches que tiene
+/// programados para borrar (las herramientas con tarjeta propia se limpian en la suya).
+async fn prune_mise() -> AppResult<TaskReport> {
+    let old: Vec<(String, String, PathBuf)> = super::mise::scheduled_for_pruning()
+        .into_iter()
+        .filter(|(_, _, p)| {
+            p.parent()
+                .is_some_and(|t| !super::mise::is_managed_install_dir(t))
+        })
+        .collect();
+    if old.is_empty() {
+        return Ok(ok("mise", "No hay versiones antiguas que quitar"));
+    }
+    let bin = super::mise::binary()
+        .ok_or_else(|| AppError::InvalidInput("mise no está instalado".into()))?;
+    let freed: u64 = old.iter().map(|(_, _, p)| dir_size(p)).sum();
+    let mut args = vec!["uninstall".to_owned()];
+    args.extend(old.iter().map(|(t, v, _)| format!("{t}@{v}")));
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = super::common::run(&bin, &refs, std::time::Duration::from_secs(300)).await?;
+    let mut r = ok(
+        "mise",
+        if out.success {
+            format!("{} versiones antiguas eliminadas", old.len())
+        } else {
+            "mise devolvió un error al quitar las versiones antiguas".to_owned()
+        },
+    );
+    r.ok = out.success;
+    r.output = out.output;
+    if r.ok {
+        r.freed_bytes = freed;
+    }
+    Ok(r)
 }

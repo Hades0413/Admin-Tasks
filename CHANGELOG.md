@@ -2,6 +2,25 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versiones según [SemVer](https://semver.org/lang/es/).
 
+## [1.0.2] - 2026-12-09
+
+### Añadido
+- **Versiones → Borrar en .NET**: cada SDK tiene su botón de eliminar. Además del SDK se quitan
+  sus runtimes, plantillas y paquetes, pero solo si ningún otro SDK instalado los usa (se lee del
+  propio SDK). Las bandas de `sdk-manifests` no se tocan.
+- **«Quitar antiguas (n)»** en Node, Java, Python, .NET y en la tarjeta mise: borra los parches
+  antiguos que deja «Actualizar» (p. ej. Node 22.23.5 cuando ya tienes 22.24.0).
+
+### Cambiado
+- Las versiones antiguas salen marcadas como **«Versión anterior»** (ya tienes una más nueva de esa
+  serie y mise la borra sola en 24 h), en vez del confuso «Instalada, fuera de la configuración».
+  Ya no muestran «Usar».
+- **Instalar** explica que la versión se añade a tu configuración global sin cambiar la activa, y
+  ofrece sugerencias de un clic con las versiones que aún no tienes.
+- Borrar una versión avisa de que también sale de `~/.config/mise/config.toml`.
+- **Diseño en columnas**: cada tarjeta ocupa su altura real y ya no quedan huecos junto a tarjetas
+  largas. En pantallas estrechas los botones de cada versión bajan a su propia línea.
+
 ## [1.0.1] - 2026-12-04
 
 ### Corregido
@@ -50,5 +69,6 @@ Primera versión pública.
   permisos de Tauri), auditoría de dependencias y escaneo de secretos.
 - Release automática del `.deb` con sumas SHA-256 y procedencia firmada (Sigstore).
 
+[1.0.2]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.2
 [1.0.1]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.1
 [1.0.0]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.0

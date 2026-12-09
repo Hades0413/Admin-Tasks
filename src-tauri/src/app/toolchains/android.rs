@@ -178,6 +178,7 @@ impl Toolchain for Android {
                 extra,
                 removable: !running,
                 can_wipe: !running && reclaim > 0,
+                outdated: false,
                 ..Default::default()
             });
         }

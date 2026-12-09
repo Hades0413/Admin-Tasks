@@ -229,9 +229,9 @@ fn java_major(v: &str) -> u32 {
 
 fn suggestions(tool: &str) -> (&'static str, Vec<&'static str>) {
     match tool {
-        "node" => ("24, 22, lts", vec!["lts", "24", "22", "20"]),
+        "node" => ("p. ej. 26 o lts", vec!["lts", "24", "22", "20"]),
         "java" => (
-            "temurin-21, temurin-17",
+            "p. ej. temurin-25",
             vec![
                 "temurin-25",
                 "temurin-21",
@@ -240,8 +240,8 @@ fn suggestions(tool: &str) -> (&'static str, Vec<&'static str>) {
                 "temurin-8",
             ],
         ),
-        "dotnet" => ("10, 9", vec!["10", "11", "9", "8"]),
-        _ => ("3.15, 3.14", vec!["3.15", "3.14", "3.13", "3.12"]),
+        "dotnet" => ("p. ej. 10", vec!["10", "11", "9", "8"]),
+        _ => ("p. ej. 3.13", vec!["3.15", "3.14", "3.13", "3.12"]),
     }
 }
 
@@ -254,6 +254,13 @@ impl Toolchain for MiseTool {
         let req = requested(tool);
         let list = installed(tool, &req);
         let current = req.first().cloned();
+        // Series que están en tu configuración (Node 22, .NET 10…): una instalación de la
+        // misma serie fuera de la configuración es un parche antiguo que dejó «actualizar».
+        let configured: std::collections::HashSet<String> = list
+            .iter()
+            .filter(|i| i.alias.is_some())
+            .map(|i| label(tool, &i.exact))
+            .collect();
         let versions: Vec<VersionInfo> = list
             .iter()
             .map(|i| {
@@ -281,15 +288,18 @@ impl Toolchain for MiseTool {
                     eol,
                     extra: vec![if i.alias.is_some() {
                         "En tu configuración global".into()
+                    } else if configured.contains(&label(tool, &i.exact)) {
+                        "Ya tienes una más nueva de esta serie · mise la borra sola en 24 h".into()
                     } else {
-                        "Instalada, fuera de la configuración".into()
+                        "Instalada, pero fuera de tu configuración: solo la usa un proyecto que la pida".into()
                     }],
-                    // Los SDK de .NET comparten carpeta: quitarlos va por mise.
-                    removable: !is_current && tool != "dotnet",
+                    removable: !is_current,
                     can_wipe: false,
+                    outdated: i.alias.is_none() && configured.contains(&label(tool, &i.exact)),
                 }
             })
             .collect();
+        let outdated_count = versions.iter().filter(|v| v.outdated).count();
         let (placeholder, sugg) = suggestions(tool);
         let mut notes = vec![
             "El cambio se aplica al instante, también en las terminales abiertas.".to_owned(),
@@ -298,7 +308,7 @@ impl Toolchain for MiseTool {
         if tool == "dotnet" {
             notes.push("Un proyecto fija su SDK con global.json (también lo respeta mise).".into());
             notes.push(
-                "Los SDK comparten carpeta (~/.local/share/mise/dotnet-root): para quitar uno usa «mise uninstall dotnet@versión».".into(),
+                "Al borrar un SDK también se quitan sus runtimes y plantillas si ningún otro SDK los usa.".into(),
             );
         }
         if tool == "python" {
@@ -320,6 +330,7 @@ impl Toolchain for MiseTool {
             install_placeholder: Some(placeholder),
             install_suggestions: sugg,
             can_update: true,
+            outdated_count,
             notes,
             ..Default::default()
         })
@@ -389,14 +400,11 @@ pub async fn perform(tool: &str, action: ToolAction, target: &str) -> AppResult<
                 tool,
                 out,
                 format!(
-                    "{} {target} instalado (la versión activa no cambia)",
+                    "{} {target} instalado y añadido a tu configuración global (la versión activa no cambia)",
                     tool_name(tool)
                 ),
             ))
         }
-        ToolAction::Uninstall if tool == "dotnet" => Err(AppError::InvalidInput(
-            "los SDK de .NET comparten carpeta: quítalo con «mise uninstall dotnet@versión»".into(),
-        )),
         ToolAction::Uninstall => {
             validate_version(target)?;
             let i = find(target).ok_or_else(|| AppError::NotFound(target.to_owned()))?;
@@ -418,9 +426,19 @@ pub async fn perform(tool: &str, action: ToolAction, target: &str) -> AppResult<
                 Duration::from_secs(120),
             )
             .await?;
-            let mut r = report(tool, out, format!("{} eliminado", label(tool, &i.exact)));
+            let mut r = report(
+                tool,
+                out,
+                format!(
+                    "{} eliminado de tu equipo y de tu configuración",
+                    label(tool, &i.exact)
+                ),
+            );
             if r.ok {
                 r.freed_bytes = freed;
+                if tool == "dotnet" {
+                    r.freed_bytes += dotnet_cleanup();
+                }
             }
             Ok(r)
         }
@@ -437,8 +455,124 @@ pub async fn perform(tool: &str, action: ToolAction, target: &str) -> AppResult<
                 format!("{} actualizado", tool_name(tool)),
             ))
         }
+        ToolAction::Prune => {
+            let old: Vec<&Installed> = list
+                .iter()
+                .filter(|i| {
+                    i.alias.is_none()
+                        && list.iter().any(|c| {
+                            c.alias.is_some() && label(tool, &c.exact) == label(tool, &i.exact)
+                        })
+                })
+                .collect();
+            if old.is_empty() {
+                return Ok(ok(tool, "No hay versiones antiguas que quitar"));
+            }
+            let freed: u64 = old.iter().map(|i| dir_size(&i.path)).sum();
+            let mut args = vec!["uninstall".to_owned()];
+            args.extend(old.iter().map(|i| format!("{tool}@{}", i.exact)));
+            let out = mise(&args, Duration::from_secs(300)).await?;
+            let mut r = report(
+                tool,
+                out,
+                format!("{} versiones antiguas eliminadas", old.len()),
+            );
+            if r.ok {
+                r.freed_bytes = freed
+                    + if tool == "dotnet" {
+                        dotnet_cleanup()
+                    } else {
+                        0
+                    };
+            }
+            Ok(r)
+        }
         a => Err(unsupported(tool, a)),
     }
+}
+
+/// Runtimes, plantillas y paquetes de .NET que ya no usa ningún SDK instalado.
+/// mise borra el SDK pero no lo que comparten en dotnet-root (shared/, packs/…).
+fn dotnet_cleanup() -> u64 {
+    let root = home().join(".local/share/mise/dotnet-root");
+    let keep = dotnet_runtimes_in_use(&root);
+    if keep.is_empty() {
+        return 0; // sin datos fiables: no se borra nada
+    }
+    let mut freed = 0;
+    for dir in dotnet_orphans(&root, &keep) {
+        let size = dir_size(&dir);
+        if fs::remove_dir_all(&dir).is_ok() {
+            freed += size;
+        }
+    }
+    freed
+}
+
+/// Versión de runtime que trae cada SDK (BundledNETCoreAppPackageVersion).
+fn dotnet_runtimes_in_use(root: &Path) -> std::collections::HashSet<String> {
+    subdirs(&root.join("sdk"))
+        .into_iter()
+        .filter_map(|sdk| {
+            let props =
+                fs::read_to_string(sdk.join("Microsoft.NETCoreSdk.BundledVersions.props")).ok()?;
+            let start = props.find("<BundledNETCoreAppPackageVersion>")?
+                + "<BundledNETCoreAppPackageVersion>".len();
+            let end = props[start..].find('<')? + start;
+            Some(props[start..end].trim().to_owned())
+        })
+        .collect()
+}
+
+/// Carpetas versionadas por runtime que no corresponden a ningún runtime en uso.
+fn dotnet_orphans(root: &Path, keep: &std::collections::HashSet<String>) -> Vec<PathBuf> {
+    const PARENTS: &[&str] = &[
+        "shared/Microsoft.NETCore.App",
+        "shared/Microsoft.AspNetCore.App",
+        "packs/Microsoft.NETCore.App.Ref",
+        "packs/Microsoft.AspNetCore.App.Ref",
+        "packs/Microsoft.NETCore.App.Host.linux-x64",
+        "templates",
+        "host/fxr",
+    ];
+    PARENTS
+        .iter()
+        .flat_map(|p| subdirs(&root.join(p)))
+        .filter(|d| {
+            let v = file_name(d);
+            v.chars().next().is_some_and(|c| c.is_ascii_digit()) && !keep.contains(&v)
+        })
+        .collect()
+}
+
+/// Versiones que mise tiene programadas para borrar (parches antiguos que dejó una
+/// actualización): (herramienta, versión, carpeta). Vacío si mise no responde.
+pub fn scheduled_for_pruning() -> Vec<(String, String, PathBuf)> {
+    let Some(bin) = binary() else {
+        return Vec::new();
+    };
+    let Ok(out) = std::process::Command::new(bin)
+        .args(["ls", "--json"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return Vec::new();
+    };
+    let mut list = Vec::new();
+    for (tool, versions) in json.as_object().into_iter().flatten() {
+        for v in versions.as_array().into_iter().flatten() {
+            if v["scheduled_for_pruning"].as_bool() == Some(true)
+                && let (Some(ver), Some(path)) = (v["version"].as_str(), v["install_path"].as_str())
+            {
+                list.push((tool.clone(), ver.to_owned(), PathBuf::from(path)));
+            }
+        }
+    }
+    list
 }
 
 /// Raíz de instalaciones de una herramienta (para que otras tarjetas la excluyan).
@@ -523,5 +657,60 @@ mod dotnet_real {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod dotnet_cleanup_tests {
+    use super::*;
+
+    #[test]
+    fn only_runtimes_no_sdk_uses_are_orphans() {
+        let root = std::env::temp_dir().join(format!("at-dotnet-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let props = |rt: &str| {
+            format!(
+                "<Project><PropertyGroup><BundledNETCoreAppPackageVersion>{rt}</BundledNETCoreAppPackageVersion></PropertyGroup></Project>"
+            )
+        };
+        for (sdk, rt) in [("10.0.405", "10.0.16"), ("11.0.101", "11.0.1")] {
+            fs::create_dir_all(root.join("sdk").join(sdk)).unwrap();
+            fs::write(
+                root.join("sdk")
+                    .join(sdk)
+                    .join("Microsoft.NETCoreSdk.BundledVersions.props"),
+                props(rt),
+            )
+            .unwrap();
+        }
+        // runtimes en uso, uno huérfano (10.0.15) y carpetas que no son versiones
+        for v in ["10.0.16", "11.0.1", "10.0.15"] {
+            fs::create_dir_all(root.join("shared/Microsoft.NETCore.App").join(v)).unwrap();
+            fs::create_dir_all(root.join("templates").join(v)).unwrap();
+        }
+        fs::create_dir_all(root.join("templates/README")).unwrap();
+        fs::create_dir_all(root.join("sdk-manifests/11.0.100")).unwrap(); // banda de funciones: no se toca
+
+        let keep = dotnet_runtimes_in_use(&root);
+        assert_eq!(keep.len(), 2);
+        let mut orphans: Vec<String> = dotnet_orphans(&root, &keep)
+            .iter()
+            .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
+            .collect();
+        orphans.sort();
+        assert_eq!(
+            orphans,
+            ["shared/Microsoft.NETCore.App/10.0.15", "templates/10.0.15"]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn without_sdks_nothing_is_deleted() {
+        let root = std::env::temp_dir().join(format!("at-dotnet-empty-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("shared/Microsoft.NETCore.App/10.0.16")).unwrap();
+        assert!(dotnet_runtimes_in_use(&root).is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 }

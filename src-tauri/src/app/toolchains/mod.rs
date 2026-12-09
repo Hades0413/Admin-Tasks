@@ -43,6 +43,8 @@ pub struct VersionInfo {
     pub removable: bool,
     /// Admite «Borrar datos» (emuladores).
     pub can_wipe: bool,
+    /// Parche antiguo de una serie que ya tienes más nueva (p. ej. 22.23.5 con 22.24.0).
+    pub outdated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -62,6 +64,8 @@ pub struct ToolchainInfo {
     pub install_suggestions: Vec<&'static str>,
     pub can_update: bool,
     pub notes: Vec<String>,
+    /// Cuántas versiones son parches antiguos (para «Quitar versiones antiguas»).
+    pub outdated_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -72,6 +76,8 @@ pub enum ToolAction {
     Uninstall,
     Update,
     Wipe,
+    /// Quitar los parches antiguos (mise prune).
+    Prune,
 }
 
 pub trait Toolchain: Send + Sync {

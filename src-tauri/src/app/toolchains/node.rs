@@ -138,6 +138,7 @@ impl Toolchain for Node {
                     },
                     removable: default.as_deref() != Some(v.as_str()),
                     can_wipe: false,
+                    outdated: false,
                 }
             })
             .collect::<Vec<_>>();

@@ -2362,3 +2362,68 @@ kbd {
 .card > .segmented {
   align-self: flex-start;
 }
+
+/* ── Versiones: columnas sin huecos ────────────────────────────────────────
+   Las tarjetas tienen alturas muy distintas (Node con 6 versiones, PHP con 1):
+   en una cuadrícula cada fila mide lo que la más alta y quedan huecos. Con
+   columnas cada tarjeta ocupa su altura real (orden de arriba abajo). */
+.tool-grid {
+  display: block;
+  columns: 2 460px;
+  column-gap: 14px;
+}
+.tool-grid > .tool-card {
+  break-inside: avoid;
+  margin-bottom: 14px;
+}
+.tool-card > header {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tool-card > header .btn-group {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+/* Estado de la versión en una línea propia (antes se cortaba con la ruta) */
+.version-meta {
+  grid-area: meta;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.version-list li.is-outdated {
+  background: color-mix(in srgb, var(--warn-bg) 35%, transparent);
+}
+.version-list li.is-outdated strong {
+  color: var(--muted);
+}
+.tag-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: transparent;
+}
+/* Instalar: etiqueta, sugerencias de un clic y campo */
+.install-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.install-box .chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.install-box .chip {
+  padding: 2px 10px;
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+}
+/* Pantallas estrechas: los botones de cada versión bajan a su propia línea */
+@media (max-width: 560px) {
+  .version-list li {
+    grid-template-columns: 1fr;
+    grid-template-areas: "main" "meta" "actions";
+  }
+  .version-actions {
+    justify-content: flex-start;
+  }
+}

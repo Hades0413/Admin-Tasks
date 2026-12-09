@@ -130,6 +130,10 @@ export function VersionsView({ active }: { active: boolean }) {
           <p>Se liberarán {formatBytes(pending.version.sizeBytes)}.</p>
         ) : null}
         {pending?.tool.id === "php" && <p className="muted">Se desinstalarán todos los paquetes php{pending.version.version}-* (pide contraseña).</p>}
+        {pending?.tool.id === "dotnet" && <p className="muted">También se quitan sus runtimes, plantillas y paquetes si ningún otro SDK los usa.</p>}
+        {pending?.action === "uninstall" && !pending.version.outdated && pending.version.extra.some((e) => e.includes("configuración global")) && (
+          <p className="muted">También se quita de tu configuración global (~/.config/mise/config.toml).</p>
+        )}
       </ConfirmDialog>
 
       <ConfirmDialog open={askShell} title="Activar la integración con la shell" confirmLabel="Activar" onConfirm={() => void enableShell()} onCancel={() => setAskShell(false)}>
@@ -174,29 +178,42 @@ function ToolCard({
             {total > 0 && ` · ${formatBytes(total)}`}
           </span>
         </div>
-        {t.canUpdate && (
-          <button className="btn btn-small" disabled={anyBusy} onClick={() => void onRun(t, "update", "", `${t.name}: actualizar`)}>
-            {isBusy("", "update") ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Actualizar
-          </button>
-        )}
+        <div className="btn-group">
+          {t.outdatedCount > 0 && (
+            <button
+              className="btn btn-small"
+              disabled={anyBusy}
+              title="Borra los parches antiguos que dejó «Actualizar» (ya tienes versiones más nuevas de esas series)"
+              onClick={() => void onRun(t, "prune", "", `${t.name}: quitar versiones antiguas`)}
+            >
+              {isBusy("", "prune") ? <Loader2 size={13} className="spin" /> : <Trash2 size={13} />} Quitar antiguas ({t.outdatedCount})
+            </button>
+          )}
+          {t.canUpdate && (
+            <button className="btn btn-small" disabled={anyBusy} onClick={() => void onRun(t, "update", "", `${t.name}: actualizar`)} title="Actualiza cada versión a su último parche (24.x → 24.y)">
+              {isBusy("", "update") ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Actualizar
+            </button>
+          )}
+        </div>
       </header>
 
       <ul className="version-list">
         {t.versions.map((v) => (
-          <li key={v.id} className={v.isCurrent ? "is-current" : undefined}>
+          <li key={v.id} className={v.isCurrent ? "is-current" : v.outdated ? "is-outdated" : undefined}>
             <div className="version-main">
               <strong>{v.label}</strong>
               <span className="mono small muted">{v.version}</span>
               {v.isLts && <span className="tag">LTS</span>}
               {v.isCurrent && <span className="pill pill-ok">Activa</span>}
+              {v.outdated && <span className="tag tag-warn">Versión anterior</span>}
               {v.eol && <span className={`tag ${v.eol.startsWith("sin soporte") ? "tag-bad" : ""}`}>{v.eol}</span>}
             </div>
-            <div className="muted small ellipsis" title={v.path}>
-              {[...v.extra, v.path].join(" · ")}
+            <div className="version-meta muted small" title={v.path}>
+              {v.extra.join(" · ") || shortPath(v.path)}
             </div>
             <div className="version-actions">
               {v.sizeBytes !== null && v.sizeBytes > 0 && <span className="muted small">{formatBytes(v.sizeBytes)}</span>}
-              {t.canSwitch && !v.isCurrent && (
+              {t.canSwitch && !v.isCurrent && !v.outdated && (
                 <button className="btn btn-small" disabled={anyBusy} onClick={() => void onRun(t, "use", v.id, `${t.name} ${v.version}`)} title={t.switchNeedsRoot ? "Pide contraseña" : undefined}>
                   {isBusy(v.id, "use") ? <Loader2 size={13} className="spin" /> : <Check size={13} />} Usar
                 </button>
@@ -217,6 +234,19 @@ function ToolCard({
       </ul>
 
       {t.canInstall && (
+        <div className="install-box">
+          <label className="small" htmlFor={`install-${t.id}`}>
+            Instalar otra versión <span className="muted">· se añade a tu configuración global sin cambiar la activa</span>
+          </label>
+          {freeSuggestions(t).length > 0 && (
+            <div className="chip-row">
+              {freeSuggestions(t).map((s) => (
+                <button key={s} type="button" className="chip" disabled={anyBusy} onClick={() => setInstalling(s)}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
         <form
           className="inline-form"
           onSubmit={(e) => {
@@ -224,7 +254,7 @@ function ToolCard({
             if (installing.trim()) void onRun(t, "install", installing.trim(), `Instalar ${t.name} ${installing.trim()}`).then(() => setInstalling(""));
           }}
         >
-          <input className="input" value={installing} onChange={(e) => setInstalling(e.target.value)} placeholder={t.installPlaceholder ?? "versión"} list={`sugg-${t.id}`} disabled={anyBusy} />
+          <input id={`install-${t.id}`} className="input" value={installing} onChange={(e) => setInstalling(e.target.value)} placeholder={t.installPlaceholder ?? "versión"} list={`sugg-${t.id}`} disabled={anyBusy} />
           <datalist id={`sugg-${t.id}`}>
             {t.installSuggestions.map((s) => (
               <option key={s} value={s} />
@@ -234,6 +264,7 @@ function ToolCard({
             {busy?.startsWith(`${t.id}:`) && busy.endsWith(":install") ? <Loader2 size={13} className="spin" /> : <Download size={13} />} Instalar
           </button>
         </form>
+        </div>
       )}
 
       {(t.notes.length > 0 || t.switchNeedsNewShell) && (
@@ -246,4 +277,15 @@ function ToolCard({
       )}
     </article>
   );
+}
+
+/** Ruta con la carpeta personal abreviada (~/…). */
+function shortPath(p: string): string {
+  return p.replace(/^\/home\/[^/]+/, "~");
+}
+
+/** Sugerencias de instalación que aún no están en la configuración. */
+function freeSuggestions(t: ToolchainInfo): string[] {
+  const have = new Set(t.versions.map((v) => v.id));
+  return t.installSuggestions.filter((s) => !have.has(s)).slice(0, 4);
 }

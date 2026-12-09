@@ -461,7 +461,7 @@ export interface Alert {
 
 // ── Versiones ──
 
-export type ToolAction = "use" | "install" | "uninstall" | "update" | "wipe";
+export type ToolAction = "use" | "install" | "uninstall" | "update" | "wipe" | "prune";
 
 export interface VersionInfo {
   id: string;
@@ -475,6 +475,8 @@ export interface VersionInfo {
   extra: string[];
   removable: boolean;
   canWipe: boolean;
+  /** Parche antiguo de una serie que ya tienes más nueva. */
+  outdated: boolean;
 }
 
 export interface ToolchainInfo {
@@ -491,6 +493,7 @@ export interface ToolchainInfo {
   installSuggestions: string[];
   canUpdate: boolean;
   notes: string[];
+  outdatedCount: number;
 }
 
 export interface ShellIntegration {

@@ -135,6 +135,7 @@ impl Toolchain for Java {
                     },
                     removable,
                     can_wipe: false,
+                    outdated: false,
                 }
             })
             .collect();

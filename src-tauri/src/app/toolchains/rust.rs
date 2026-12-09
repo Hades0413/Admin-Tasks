@@ -85,7 +85,7 @@ pub async fn perform(action: ToolAction, target: &str) -> AppResult<TaskReport> 
         ToolAction::Install => vec!["toolchain", "install", target, "--profile", "minimal"],
         ToolAction::Uninstall => vec!["toolchain", "uninstall", target],
         ToolAction::Update => vec!["update"],
-        ToolAction::Wipe => return Err(super::unsupported("rust", action)),
+        ToolAction::Wipe | ToolAction::Prune => return Err(super::unsupported("rust", action)),
     };
     let out = run(&rustup(), &args, Duration::from_secs(20 * 60)).await?;
     let mut r = ok(
