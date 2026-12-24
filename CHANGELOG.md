@@ -2,6 +2,13 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versiones según [SemVer](https://semver.org/lang/es/).
 
+## [1.0.4] - 2026-12-24
+
+Igual que 1.0.3 (cuya publicación no llegó a generarse), más:
+
+### Corregido
+- Compila sin avisos con Rust 1.101 (nuevo lint `unnecessary_lazy_evaluations` en el historial).
+
 ## [1.0.3] - 2026-12-24
 
 ### Corregido
@@ -88,6 +95,7 @@ Primera versión pública.
   permisos de Tauri), auditoría de dependencias y escaneo de secretos.
 - Release automática del `.deb` con sumas SHA-256 y procedencia firmada (Sigstore).
 
+[1.0.4]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.4
 [1.0.3]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.3
 [1.0.2]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.2
 [1.0.1]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.1

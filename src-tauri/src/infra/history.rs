@@ -188,7 +188,7 @@ impl MinuteAggregator {
             net_tx: avg(3),
             disk_read: avg(4),
             disk_write: avg(5),
-            gpu: (self.gpu_n > 0.0).then(|| self.gpu_sum / self.gpu_n),
+            gpu: (self.gpu_n > 0.0).then_some(self.gpu_sum / self.gpu_n),
             gpu_temp: self.gpu_temp_max,
         };
         *self = Self::default();
