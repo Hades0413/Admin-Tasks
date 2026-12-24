@@ -430,6 +430,8 @@ export interface GitInfo {
   ahead: number;
   behind: number;
   lastCommit: number | null;
+  /** Error de git si el repositorio está dañado. */
+  broken: string | null;
 }
 
 export interface VersionReq {
@@ -758,6 +760,8 @@ export interface Disk {
   removable: boolean;
   partitions: Partition[];
   ioErrors: number;
+  /** Velocidad del enlace USB en Mbit/s (480 = USB 2.0). */
+  usbSpeedMbps: number | null;
 }
 
 // ── Instalar apps (.deb / AppImage) ──

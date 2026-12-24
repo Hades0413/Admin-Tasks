@@ -212,6 +212,14 @@ function ProjectCard({ project: p, now, busy, onClean, onInstall }: { project: P
         {p.git && p.git.ahead > 0 && <span className="pill pill-warn">{p.git.ahead} commits sin subir</span>}
         {p.git && p.git.behind > 0 && <span className="pill pill-muted">{p.git.behind} por bajar</span>}
         {!p.git && <span className="pill pill-muted">Sin git</span>}
+        {p.git?.broken && (
+          <span
+            className="pill pill-bad"
+            title={`${p.git.broken}\n\nSi el último commit está en GitHub: haz copia de .git, borra los objetos vacíos (find .git/objects -type f -empty -delete) y ejecuta git fetch.`}
+          >
+            Repositorio dañado
+          </span>
+        )}
         {p.lastActivity && (
           <span className="muted small" title={formatDateTime(p.lastActivity * 1000)}>
             {idleDays === 0 ? "Activo hoy" : `Última actividad hace ${idleDays} días`}

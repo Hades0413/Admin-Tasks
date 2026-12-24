@@ -2,6 +2,25 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versiones según [SemVer](https://semver.org/lang/es/).
 
+## [1.0.3] - 2026-12-24
+
+### Corregido
+- **Actualizaciones → Rust (rustup)** mostraba siempre «rustup 1.26.0 → 1.29.4» aunque pulsaras
+  Actualizar: el rustup de Ubuntu (apt) tiene desactivada la autoactualización y se actualiza con
+  el sistema. Si rustup viene de un paquete, ya solo se comprueban las toolchains.
+- **Proyectos**: un repositorio git dañado (objetos vacíos tras un apagón) aparecía como «Sin git».
+  Ahora sale **«Repositorio dañado»** con el error de git y cómo recuperarlo.
+
+### Añadido
+- **Discos**: muestra la velocidad USB de cada disco externo y avisa si está conectado a USB 2.0
+  (unos 35 MB/s), con la recomendación de usar un puerto USB 3 sin hub.
+
+### Rendimiento
+- Oculta en la bandeja, la interfaz se libera al minuto (antes a los 3): unos 190 MB de WebKit
+  vuelven antes al sistema.
+- Inicio calcula la memoria por aplicación cada 60 s (antes 30 s).
+- El proceso principal limita los «arenas» de memoria de glibc a dos.
+
 ## [1.0.2] - 2026-12-09
 
 ### Añadido
@@ -69,6 +88,7 @@ Primera versión pública.
   permisos de Tauri), auditoría de dependencias y escaneo de secretos.
 - Release automática del `.deb` con sumas SHA-256 y procedencia firmada (Sigstore).
 
+[1.0.3]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.3
 [1.0.2]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.2
 [1.0.1]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.1
 [1.0.0]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.0

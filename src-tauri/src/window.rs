@@ -18,7 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder};
 
 pub const MAIN: &str = "main";
 /// Tiempo oculta en la bandeja antes de liberar la interfaz.
-const UNLOAD_AFTER: Duration = Duration::from_secs(3 * 60);
+const UNLOAD_AFTER: Duration = Duration::from_secs(60);
 
 /// Cambia cada vez que la ventana se muestra u oculta: un temporizador de
 /// liberación solo actúa si nadie la ha vuelto a abrir desde entonces.

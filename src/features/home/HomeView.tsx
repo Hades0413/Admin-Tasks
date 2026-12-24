@@ -27,7 +27,7 @@ const LOW_DISK_PERCENT = 10;
 /** Vista general: lo importante del equipo de un vistazo, con acceso directo para resolver cada aviso. */
 export function HomeView({ active, securityReport, onSecurityReport, onOpen }: { active: boolean; securityReport: SecurityReport | null; onSecurityReport: (r: SecurityReport) => void; onOpen: (t: HomeTarget) => void }) {
   const toast = useToast();
-  const { data: health, refresh: refreshHealth } = usePolling(api.health.summary, 30_000, active);
+  const { data: health, refresh: refreshHealth } = usePolling(api.health.summary, 60_000, active);
   const { data: mode } = usePolling(api.modes.current, 10_000, active);
   const { data: disks } = usePolling(api.system.disks, 60_000, active);
   const { data: identity } = usePolling(api.identity.get, null, active);

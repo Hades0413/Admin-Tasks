@@ -62,7 +62,8 @@ export function DisksView({ active }: { active: boolean }) {
                 {d.removable || d.transport === "usb" ? <Usb size={16} /> : <HardDrive size={16} />} {d.model ?? d.name}
               </h3>
               <span className="muted small">
-                {d.path} · {formatBytes(d.size)} · {d.transport?.toUpperCase() ?? "?"} · {d.rotational ? "disco mecánico" : "SSD"}
+                {d.path} · {formatBytes(d.size)} · {d.transport?.toUpperCase() ?? "?"}
+                {d.usbSpeedMbps !== null && ` ${usbLabel(d.usbSpeedMbps)}`} · {d.rotational ? "disco mecánico" : "SSD"}
               </span>
             </div>
             <div className="btn-group">
@@ -76,6 +77,12 @@ export function DisksView({ active }: { active: boolean }) {
               </button>
             </div>
           </header>
+          {d.usbSpeedMbps !== null && d.usbSpeedMbps <= 480 && (
+            <p className="banner banner-warn small">
+              Conectado a USB 2.0 (máx. ~35 MB/s). Si la caja o el adaptador es USB 3, conéctalo directamente a un puerto USB 3 del equipo
+              (suelen ser azules), sin hub: irá 3–4 veces más rápido.
+            </p>
+          )}
           {d.ioErrors > 0 && (
             <p className="banner banner-warn small">
               <AlertTriangle size={14} /> {d.ioErrors} error(es) de lectura del disco desde que encendiste el equipo. Puede tener sectores dañados: revisa su salud y copia lo importante a otro disco.
@@ -224,4 +231,13 @@ function SmartDetails({ s }: { s: SmartSummary }) {
       </ul>
     </>
   );
+}
+
+/** Nombre comercial de la velocidad USB negociada. */
+function usbLabel(mbps: number): string {
+  if (mbps >= 20000) return "3.2 (20 Gbit/s)";
+  if (mbps >= 10000) return "3.2 (10 Gbit/s)";
+  if (mbps >= 5000) return "3.0 (5 Gbit/s)";
+  if (mbps >= 480) return "2.0";
+  return "1.1";
 }

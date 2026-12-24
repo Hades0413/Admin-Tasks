@@ -132,6 +132,12 @@ pub fn run_cli_backup() -> i32 {
 /// Runtime asíncrono con 2 hilos de trabajo (por defecto, uno por núcleo):
 /// las tareas de la app esperan a procesos y E/S, no calculan.
 fn install_runtime() {
+    // glibc crea un «arena» de memoria por hilo y casi nunca lo devuelve: con dos
+    // basta para una app que pasa casi todo el tiempo en la bandeja.
+    // SAFETY: mallopt solo ajusta parámetros del asignador; se llama antes de crear hilos.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
     match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("tokio-rt-worker")

@@ -147,6 +147,14 @@ fn parse_rustup(raw: &str) -> Vec<UpdateItem> {
         .collect()
 }
 
+/// Como `parse_rustup`, pero sin la línea del propio rustup (cuando lo instala apt).
+fn parse_rustup_toolchains(raw: &str) -> Vec<UpdateItem> {
+    parse_rustup(raw)
+        .into_iter()
+        .filter(|i| i.name != "rustup")
+        .collect()
+}
+
 /// `fwupdmgr get-updates --json`: dispositivos con versiones nuevas.
 fn parse_fwupd(raw: &str) -> Vec<UpdateItem> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
@@ -260,12 +268,22 @@ async fn check_all_uncached() -> Vec<UpdateSource> {
         90,
         parse_mise,
     );
+    let rustup_bin = bin(&["~/.cargo/bin/rustup", "/usr/bin/rustup"]);
+    // El rustup de Ubuntu (apt) tiene desactivado «rustup self update»: se actualiza
+    // con el sistema. Mostrarlo aquí dejaba un pendiente que «Actualizar» nunca quita.
+    let distro_rustup = rustup_bin
+        .as_deref()
+        .is_some_and(|p| !p.starts_with(dirs::home_dir().unwrap_or_default()));
     let rustup = check(
         source("rustup", "Rust (rustup)", true, false),
-        bin(&["~/.cargo/bin/rustup", "/usr/bin/rustup"]),
+        rustup_bin,
         &["check"],
         60,
-        parse_rustup,
+        if distro_rustup {
+            parse_rustup_toolchains
+        } else {
+            parse_rustup
+        },
     );
     let firmware = check(
         source("firmware", "Firmware (fwupd)", false, true),
@@ -364,6 +382,9 @@ mod tests {
             "stable-x86_64-unknown-linux-gnu - Update available : 1.85.0 (a 2025) -> 1.86.0 (b 2025)\nrustup - Up to date : 1.28\n",
         );
         assert_eq!((r.len(), r[0].available.as_str()), (1, "1.86.0"));
+        let distro = "stable-x86_64-unknown-linux-gnu - Up to date : 1.100.1\nrustup - Update available : 1.26.0 -> 1.29.4\n";
+        assert_eq!(parse_rustup(distro).len(), 1);
+        assert!(parse_rustup_toolchains(distro).is_empty());
         let f = parse_fwupd(
             r#"{"Devices":[{"Name":"SSD","Version":"1.0","Releases":[{"Version":"1.1"}]},{"Name":"CPU"}]}"#,
         );

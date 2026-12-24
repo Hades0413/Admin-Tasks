@@ -82,6 +82,8 @@ pub struct GitInfo {
     pub ahead: u32,
     pub behind: u32,
     pub last_commit: Option<u64>,
+    /// El repositorio existe pero git no puede leerlo (objetos vacíos tras un apagón…).
+    pub broken: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -196,7 +198,19 @@ fn git_info(dir: &Path) -> Option<GitInfo> {
     if !dir.join(".git").exists() {
         return None;
     }
-    let status = git(dir, &["status", "--porcelain=v2", "--branch"])?;
+    let status = match git_checked(dir, &["status", "--porcelain=v2", "--branch"]) {
+        Ok(s) => s,
+        Err(e) => {
+            return Some(GitInfo {
+                branch: "?".into(),
+                changed_files: 0,
+                ahead: 0,
+                behind: 0,
+                last_commit: None,
+                broken: Some(e),
+            });
+        }
+    };
     let (branch, changed_files, ahead, behind) = parse_git_status(&status);
     let last_commit = git(dir, &["log", "-1", "--format=%ct"]).and_then(|s| s.trim().parse().ok());
     Some(GitInfo {
@@ -205,7 +219,33 @@ fn git_info(dir: &Path) -> Option<GitInfo> {
         ahead,
         behind,
         last_commit,
+        broken: None,
     })
+}
+
+/// Como `git`, pero devuelve la primera línea del error (para avisar de repos dañados).
+fn git_checked(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("/usr/bin/git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    Err(err
+        .lines()
+        .rfind(|l| l.starts_with("fatal:") || l.starts_with("error:"))
+        .or_else(|| err.lines().next())
+        .unwrap_or("git no pudo leer el repositorio")
+        .trim()
+        .to_owned())
 }
 
 // ── Versiones pedidas ────────────────────────────────────────────────────────
@@ -640,6 +680,63 @@ mod tests {
         let names: Vec<String> = artifact_dirs(&d).into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, ["node_modules", "target"]);
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn damaged_repo_is_reported() {
+        let dir = std::env::temp_dir().join(format!("at-broken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let g = |args: &[&str]| {
+            Command::new("/usr/bin/git")
+                .arg("-C")
+                .arg(&dir)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        g(&["init", "-q"]);
+        fs::write(dir.join("a.txt"), "hola").unwrap();
+        g(&["add", "."]);
+        Command::new("/usr/bin/git")
+            .arg("-C")
+            .arg(&dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "x",
+            ])
+            .output()
+            .unwrap();
+        assert!(git_info(&dir).unwrap().broken.is_none());
+        // Vaciar el objeto del commit, como tras un apagón
+        let head = String::from_utf8(g(&["rev-parse", "HEAD"]).stdout).unwrap();
+        let obj = dir
+            .join(".git/objects")
+            .join(&head[..2])
+            .join(head[2..].trim());
+        let mut perms = fs::metadata(&obj).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(&obj, perms).unwrap();
+        fs::write(&obj, "").unwrap();
+        let info = git_info(&dir).unwrap();
+        assert!(info.broken.is_some(), "debe avisar del repo dañado");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

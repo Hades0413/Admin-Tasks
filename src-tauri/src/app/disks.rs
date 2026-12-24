@@ -52,6 +52,8 @@ pub struct Disk {
     pub partitions: Vec<Partition>,
     /// Errores de lectura/escritura del kernel en este arranque.
     pub io_errors: u32,
+    /// Velocidad del enlace USB (480 = USB 2.0, 5000 = USB 3.0…). `None` si no es USB.
+    pub usb_speed_mbps: Option<u32>,
 }
 
 const SYSTEM_MOUNTS: &[&str] = &["/", "/boot", "/boot/efi", "/home", "/usr", "/var", "[SWAP]"];
@@ -290,10 +292,26 @@ pub fn list() -> AppResult<Vec<Disk>> {
                     .get(&str_field(d, "name").unwrap_or_default())
                     .copied()
                     .unwrap_or(0),
+                usb_speed_mbps: usb_speed(&str_field(d, "name").unwrap_or_default()),
                 partitions,
             }
         })
         .collect())
+}
+
+/// Velocidad negociada del dispositivo USB que contiene el disco: se sube desde
+/// /sys/block/<disco>/device hasta el primer directorio con `speed` (en Mbit/s).
+fn usb_speed(name: &str) -> Option<u32> {
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    let dev = std::fs::canonicalize(format!("/sys/block/{name}/device")).ok()?;
+    dev.ancestors()
+        .take_while(|p| p.starts_with("/sys/devices"))
+        .find(|p| p.join("idVendor").is_file())
+        .and_then(|p| std::fs::read_to_string(p.join("speed")).ok())
+        .and_then(|s| s.trim().parse::<f32>().ok())
+        .map(|v| v as u32)
 }
 
 /// La partición debe existir y no ser del sistema.
