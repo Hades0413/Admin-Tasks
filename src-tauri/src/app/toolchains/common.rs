@@ -81,17 +81,47 @@ pub struct CmdOutput {
 
 /// Ejecuta un programa de usuario con argumentos fijos y tiempo máximo.
 pub async fn run(program: &Path, args: &[&str], timeout: Duration) -> AppResult<CmdOutput> {
-    let out = tokio::time::timeout(
-        timeout,
-        Command::new(program)
-            .args(args)
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| AppError::Timeout(format!("{} tardó demasiado", program.display())))??;
+    run_with(program, args, timeout, false).await
+}
+
+/// Como [`run`], pero el programa corre con prioridad baja de CPU (nice 10) y
+/// de disco (clase «idle»): para comprobaciones automáticas que nadie espera,
+/// así nunca le quitan recursos a lo que estés haciendo.
+pub async fn run_low_priority(
+    program: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> AppResult<CmdOutput> {
+    run_with(program, args, timeout, true).await
+}
+
+async fn run_with(
+    program: &Path,
+    args: &[&str],
+    timeout: Duration,
+    low_priority: bool,
+) -> AppResult<CmdOutput> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    if low_priority {
+        // SAFETY: entre fork y exec solo se hacen dos llamadas al sistema sin
+        // memoria compartida (seguras en señal); si fallan, se sigue sin bajar
+        // la prioridad, que no es motivo para no comprobar.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+                // ioprio_set(IOPRIO_WHO_PROCESS, este proceso, clase IDLE)
+                libc::syscall(libc::SYS_ioprio_set, 1, 0, 3 << 13);
+                Ok(())
+            });
+        }
+    }
+    let out = tokio::time::timeout(timeout, cmd.output())
+        .await
+        .map_err(|_| AppError::Timeout(format!("{} tardó demasiado", program.display())))??;
     let mut output = String::from_utf8_lossy(&out.stdout).into_owned();
     output.push_str(&String::from_utf8_lossy(&out.stderr));
     let output = strip_ansi(&output);
@@ -176,5 +206,22 @@ mod tests {
         assert!(remove_version_dir(&root, &root).is_err());
         assert!(remove_version_dir(&root.join("v1"), &root).is_ok());
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn low_priority_lowers_cpu_and_disk_priority() {
+        // `nice` sin argumentos imprime su prioridad; `ionice`, su clase de E/S.
+        let cpu = run_low_priority(Path::new("/usr/bin/nice"), &[], Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(cpu.output, "10");
+        let io = run_low_priority(Path::new("/usr/bin/ionice"), &[], Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert!(io.output.starts_with("idle"), "{}", io.output);
+        let normal = run(Path::new("/usr/bin/nice"), &[], Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(normal.output, "0");
     }
 }

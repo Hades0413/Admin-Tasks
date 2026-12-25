@@ -612,11 +612,14 @@ pub fn set_schedule(schedule: &str) -> AppResult<()> {
         .ok_or_else(|| AppError::Internal("sin carpeta de configuración".into()))?
         .join("systemd/user");
     let systemctl = |args: &[&str]| {
-        Command::new("/usr/bin/systemctl")
+        let status = Command::new("/usr/bin/systemctl")
             .arg("--user")
             .args(args)
             .stdin(Stdio::null())
-            .status()
+            .status();
+        // Habilita o deshabilita unidades: la lista guardada deja de valer.
+        crate::infra::systemd::invalidate_unit_files();
+        status
     };
     if schedule == "off" {
         let _ = systemctl(&["disable", "--now", &format!("{UNIT}.timer")]);

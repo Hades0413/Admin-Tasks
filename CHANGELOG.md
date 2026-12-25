@@ -2,6 +2,22 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versiones según [SemVer](https://semver.org/lang/es/).
 
+## [1.0.5] - 2026-12-24
+
+### Rendimiento
+- **Menos trabajo para systemd**: las alertas (cada 30 s con la ventana abierta, 60 s en la bandeja)
+  pedían la lista completa de servicios y de archivos de unidad, lo que obligaba a systemd a leerlos
+  todos del disco (~0,5 s de CPU de PID 1 cada vez, ~1,6 % constante). Ahora solo piden los fallidos.
+- **Servicios de desarrollo** pedía esa misma lista cada 5 s (~11 % de CPU de systemd con la pestaña
+  abierta). La lista de archivos de unidad se guarda 60 s y se renueva al habilitar o deshabilitar.
+- **Actualizaciones**: una sola comprobación a la vez. Si Inicio, Actualizaciones y las alertas la
+  pedían juntas se lanzaban varias tandas de apt, flatpak (~500 MB cada una), snap… en paralelo.
+- Las comprobaciones automáticas (al abrir Inicio, en segundo plano) van de una en una y a prioridad
+  baja de CPU y disco; el botón «Volver a buscar» sigue igual de rápido.
+- Las alertas de puertos expuestos ya no recorren los archivos abiertos de todos los procesos.
+- **Modos** se refresca cada 10 s (antes 5 s) y **Red** cada 6 s (antes 4 s); tras cada acción se
+  sigue refrescando al instante.
+
 ## [1.0.4] - 2026-12-24
 
 Igual que 1.0.3 (cuya publicación no llegó a generarse), más:
@@ -95,6 +111,7 @@ Primera versión pública.
   permisos de Tauri), auditoría de dependencias y escaneo de secretos.
 - Release automática del `.deb` con sumas SHA-256 y procedencia firmada (Sigstore).
 
+[1.0.5]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.5
 [1.0.4]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.4
 [1.0.3]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.3
 [1.0.2]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.2

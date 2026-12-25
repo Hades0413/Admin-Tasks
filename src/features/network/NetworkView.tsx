@@ -36,7 +36,7 @@ export function NetworkView({ active }: { active: boolean }) {
 
 function PortsPanel({ active }: { active: boolean }) {
   const toast = useToast();
-  const { data, error, loading, refresh } = usePolling(api.security.ports, 4000, active);
+  const { data, error, loading, refresh } = usePolling(api.security.ports, 6000, active);
   const { data: containers } = usePolling(api.containers.list, 10000, active);
   const { data: firewall } = usePolling(api.security.firewall, null, active);
   const [query, setQuery] = useState("");
@@ -203,7 +203,7 @@ function PortsPanel({ active }: { active: boolean }) {
 }
 
 function ConnectionsPanel({ active }: { active: boolean }) {
-  const { data, error, loading } = usePolling(api.security.connections, 4000, active);
+  const { data, error, loading } = usePolling(api.security.connections, 6000, active);
   const [query, setQuery] = useState("");
   const [hideLocal, setHideLocal] = useState(true);
   const q = useDeferredValue(query.trim().toLowerCase());

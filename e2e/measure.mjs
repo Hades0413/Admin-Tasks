@@ -36,7 +36,9 @@ const ppid = (pid) => Number(read(`/proc/${pid}/stat`).split(") ")[1]?.split(" "
 const comm = (pid) => read(`/proc/${pid}/comm`).trim();
 const cpuTicks = (pid) => {
   const f = read(`/proc/${pid}/stat`).split(") ")[1]?.split(" ") ?? [];
-  return Number(f[11] ?? 0) + Number(f[12] ?? 0);
+  // utime + stime + lo de los hijos ya terminados (apt, flatpak, journalctl…):
+  // también es consumo de la app aunque el monitor del sistema no lo muestre.
+  return Number(f[11] ?? 0) + Number(f[12] ?? 0) + Number(f[13] ?? 0) + Number(f[14] ?? 0);
 };
 const field = (pid, key) => Number(new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(read(`/proc/${pid}/smaps_rollup`))?.[1] ?? 0) / 1024;
 const pssMb = (pid) => field(pid, "Pss");
@@ -44,10 +46,14 @@ const pssMb = (pid) => field(pid, "Pss");
 const ussMb = (pid) => field(pid, "Private_Clean") + field(pid, "Private_Dirty");
 
 // Límites: si un cambio los supera, la medición falla (filtro de regresiones).
+// Incluyen la CPU de los programas que lanza la app (apt, flatpak…): Inicio
+// arranca la comprobación de actualizaciones, que cae dentro de la medición.
 const BUDGETS = {
-  "Inicio (visible)": { cpu: 1.6, uss: 135 },
+  "Inicio (visible)": { cpu: 10, uss: 140 },
   "Rendimiento (visible)": { cpu: 6.5, uss: 140 },
-  Minimizada: { cpu: 0.7, uss: 135 },
+  "Red (visible)": { cpu: 3.5, uss: 145 },
+  "Modos (visible)": { cpu: 2.5, uss: 145 },
+  Minimizada: { cpu: 0.7, uss: 140 },
 };
 const over = [];
 
@@ -104,11 +110,18 @@ try {
   await run(`localStorage.setItem("admin-tasks.onboarded","1"); localStorage.setItem("admin-tasks.ui-mode","advanced"); location.reload();`);
   await sleep(8000); // arranque y carga inicial de Inicio
 
+  const go = async (name) => {
+    await run(`[...document.querySelectorAll("nav.nav .nav-item")].find(b => b.textContent.includes(${JSON.stringify(name)}))?.click()`);
+    await sleep(4000); // carga inicial de la vista
+  };
   await measure("Inicio (visible)");
-  await run(`[...document.querySelectorAll("nav.nav .nav-item")].find(b => b.textContent.includes("Rendimiento"))?.click()`);
-  await sleep(3000);
+  await go("Rendimiento");
   await measure("Rendimiento (visible)");
-  await run(`[...document.querySelectorAll("nav.nav .nav-item")].find(b => b.textContent.includes("Inicio"))?.click()`);
+  await go("Red");
+  await measure("Red (visible)");
+  await go("Modos");
+  await measure("Modos (visible)");
+  await go("Inicio");
   await wd("POST", `/session/${session}/window/minimize`, {});
   await sleep(3000);
   await measure("Minimizada");

@@ -64,6 +64,25 @@ type RawUnit = (
     OwnedObjectPath,
 );
 
+/// Cuánto vale la lista de archivos de unidad (lo que cambie fuera de la app,
+/// p. ej. `systemctl enable` en una terminal, se ve como mucho tras este tiempo).
+const UNIT_FILES_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+static SYSTEM_UNIT_FILES: crate::util::Cached<Vec<(String, String)>> = crate::util::Cached::new();
+static USER_UNIT_FILES: crate::util::Cached<Vec<(String, String)>> = crate::util::Cached::new();
+
+fn unit_files_cache(scope: ServiceScope) -> &'static crate::util::Cached<Vec<(String, String)>> {
+    match scope {
+        ServiceScope::System => &SYSTEM_UNIT_FILES,
+        ServiceScope::User => &USER_UNIT_FILES,
+    }
+}
+
+/// Tras habilitar o deshabilitar unidades por otra vía (systemctl), olvidar la caché.
+pub fn invalidate_unit_files() {
+    SYSTEM_UNIT_FILES.clear();
+    USER_UNIT_FILES.clear();
+}
+
 #[derive(Clone)]
 pub struct SystemdClient {
     system: Connection,
@@ -97,6 +116,36 @@ impl SystemdClient {
         Ok(Proxy::new(self.connection(scope)?, DESTINATION, PATH, MANAGER).await?)
     }
 
+    /// Archivos de unidad y su estado (enabled, disabled…). Pedirlos obliga a
+    /// systemd a leer todos del disco (~0,5 s de CPU de PID 1), y Servicios de
+    /// desarrollo los pedía cada 5 s: se guardan [`UNIT_FILES_TTL`] y se olvidan
+    /// en cuanto la app habilita o deshabilita algo.
+    async fn unit_files(
+        &self,
+        scope: ServiceScope,
+        manager: &Proxy<'static>,
+    ) -> zbus::Result<Vec<(String, String)>> {
+        let cache = unit_files_cache(scope);
+        if let Some(files) = cache.get(UNIT_FILES_TTL) {
+            return Ok(files);
+        }
+        let args: (Vec<&str>, Vec<&str>) = (Vec::new(), vec!["*.service"]);
+        let files: Vec<(String, String)> = manager.call("ListUnitFilesByPatterns", &args).await?;
+        cache.set(files.clone());
+        Ok(files)
+    }
+
+    /// Solo los nombres de los servicios en estado «failed». Mucho más barato que
+    /// [`Self::list_services`]: no pide la lista de archivos de unidad, que obliga
+    /// a systemd a leerlos todos del disco (~0,5 s de CPU de PID 1 en cada llamada).
+    /// Es lo que usan las alertas periódicas.
+    pub async fn failed_services(&self, scope: ServiceScope) -> AppResult<Vec<String>> {
+        let manager = self.manager(scope).await?;
+        let args: (Vec<&str>, Vec<&str>) = (vec!["failed"], vec!["*.service"]);
+        let units: Vec<RawUnit> = manager.call("ListUnitsByPatterns", &args).await?;
+        Ok(units.into_iter().map(|u| u.0).collect())
+    }
+
     /// Todas las unidades de servicio: las cargadas en memoria más las que
     /// solo existen como archivo (p. ej. servicios deshabilitados y parados).
     pub async fn list_services(&self, scope: ServiceScope) -> AppResult<Vec<UnitStatus>> {
@@ -106,7 +155,7 @@ impl SystemdClient {
 
         let (loaded, files) = tokio::try_join!(
             manager.call::<_, _, Vec<RawUnit>>("ListUnitsByPatterns", &args),
-            manager.call::<_, _, Vec<(String, String)>>("ListUnitFilesByPatterns", &args),
+            self.unit_files(scope, &manager),
         )?;
 
         let file_states: HashMap<String, (String, String)> = files
@@ -262,7 +311,9 @@ impl SystemdClient {
             }
         }
 
-        if !action.changes_unit_files() {
+        if action.changes_unit_files() {
+            unit_files_cache(scope).clear();
+        } else {
             self.wait_until_settled(scope, primary).await?;
         }
         Ok(())
@@ -342,6 +393,31 @@ mod tests {
             "foo..service",
         ] {
             assert!(UnitName::parse(name).is_err(), "{name}");
+        }
+    }
+
+    /// Con systemd real: la consulta barata de fallidos coincide con la lista
+    /// completa, y la segunda lista completa sale de la caché (mismo resultado).
+    #[tokio::test]
+    #[ignore = "usa el systemd de este equipo"]
+    async fn failed_matches_full_list_on_this_machine() {
+        use super::{SystemdClient, invalidate_unit_files};
+        use crate::domain::service::ServiceScope;
+        let client = SystemdClient::connect().await.unwrap();
+        for scope in [ServiceScope::System, ServiceScope::User] {
+            invalidate_unit_files();
+            let full = client.list_services(scope).await.unwrap();
+            let mut expected: Vec<String> = full
+                .iter()
+                .filter(|u| u.active_state == "failed")
+                .map(|u| u.name.clone())
+                .collect();
+            let mut cheap = client.failed_services(scope).await.unwrap();
+            expected.sort();
+            cheap.sort();
+            assert_eq!(cheap, expected, "{scope:?}");
+            let again = client.list_services(scope).await.unwrap();
+            assert_eq!(again.len(), full.len());
         }
     }
 }

@@ -21,8 +21,8 @@ export type PreviewRequest = { id: string; nonce: number } | null;
 export function ModesView({ active, previewRequest }: { active: boolean; previewRequest: PreviewRequest }) {
   const toast = useToast();
   const { data: profiles, error: profilesError } = usePolling(api.profiles.list, null, active);
-  const { data: current, refresh: refreshCurrent } = usePolling(api.modes.current, 5000, active);
-  const { data: apps, error: appsError, loading: appsLoading, refresh: refreshApps, mutate: setApps } = usePolling(api.modes.apps, 5000, active);
+  const { data: current, refresh: refreshCurrent } = usePolling(api.modes.current, 10_000, active);
+  const { data: apps, error: appsError, loading: appsLoading, refresh: refreshApps, mutate: setApps } = usePolling(api.modes.apps, 10_000, active);
   const [preview, setPreview] = useState<ModePreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::app::toolchains::run_program;
+use crate::app::toolchains::{run_low_priority, run_program};
 use crate::error::{AppError, AppResult};
 use crate::helper::TaskReport;
 
@@ -47,8 +47,24 @@ fn bin(candidates: &[&str]) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-async fn output(program: &Path, args: &[&str], secs: u64) -> Result<String, String> {
-    match run_program(program, args, Duration::from_secs(secs)).await {
+/// Quién pide la comprobación: tú (botón) o la app sola (Inicio, segundo plano).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    /// Todas a la vez y a prioridad normal: estás esperando el resultado.
+    Interactive,
+    /// Una tras otra y a prioridad baja: Flatpak solo ya usa ~500 MB y ~2 s de
+    /// CPU; así el pico es menor y nunca compite con lo que estés haciendo.
+    Automatic,
+}
+
+async fn output(program: &Path, args: &[&str], secs: u64, mode: Mode) -> Result<String, String> {
+    let timeout = Duration::from_secs(secs);
+    let result = match mode {
+        Mode::Interactive => run_program(program, args, timeout).await,
+        // Más margen: a prioridad baja puede tardar más si el equipo está ocupado.
+        Mode::Automatic => run_low_priority(program, args, timeout * 2).await,
+    };
+    match result {
         Ok(o) if o.success => Ok(o.output),
         Ok(o) => Err(o.output.lines().last().unwrap_or("error").to_owned()),
         Err(e) => Err(e.to_string()),
@@ -201,10 +217,11 @@ async fn check(
     args: &[&str],
     secs: u64,
     parse: fn(&str) -> Vec<UpdateItem>,
+    mode: Mode,
 ) -> UpdateSource {
     let Some(p) = program else { return s };
     s.available = true;
-    match output(&p, args, secs).await {
+    match output(&p, args, secs, mode).await {
         Ok(out) => s.items = parse(&out),
         Err(e) => s.error = Some(e),
     }
@@ -214,16 +231,39 @@ async fn check(
 /// Última comprobación (la usan Inicio y las alertas en segundo plano).
 static LAST_CHECK: crate::util::Cached<Vec<UpdateSource>> = crate::util::Cached::new();
 
-/// Resultado reciente (menos de `max_age`) o una comprobación nueva.
+/// Solo una comprobación a la vez: si Inicio, Actualizaciones y las alertas la
+/// piden juntas, las demás esperan y reutilizan el resultado (antes se lanzaban
+/// varias tandas idénticas de apt, flatpak, snap… en paralelo).
+static IN_FLIGHT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Resultado reciente (menos de `max_age`) o una comprobación nueva automática
+/// (Inicio y Actualizaciones al abrirse).
 pub async fn check_cached(max_age: Duration) -> Vec<UpdateSource> {
-    match LAST_CHECK.get(max_age) {
-        Some(v) => v,
-        None => check_all().await,
+    if let Some(v) = LAST_CHECK.get(max_age) {
+        return v;
     }
+    run_single(Mode::Automatic, max_age).await
 }
 
+/// Comprobación nueva pedida con el botón: a prioridad normal.
 pub async fn check_all() -> Vec<UpdateSource> {
-    let result = check_all_uncached().await;
+    run_single(Mode::Interactive, Duration::ZERO).await
+}
+
+/// Comprobación nueva de las alertas en segundo plano: a prioridad baja.
+pub async fn check_background() -> Vec<UpdateSource> {
+    run_single(Mode::Automatic, Duration::ZERO).await
+}
+
+async fn run_single(mode: Mode, max_age: Duration) -> Vec<UpdateSource> {
+    let waiting_since = std::time::Instant::now();
+    let _turn = IN_FLIGHT.lock().await;
+    // Si otra terminó mientras se esperaba turno, su resultado es tan nuevo
+    // como el que daría repetirla.
+    if let Some(v) = LAST_CHECK.get(max_age.max(waiting_since.elapsed())) {
+        return v;
+    }
+    let result = check_all_uncached(mode).await;
     LAST_CHECK.set(result.clone());
     result
 }
@@ -233,13 +273,14 @@ pub fn invalidate_cache() {
     LAST_CHECK.clear();
 }
 
-async fn check_all_uncached() -> Vec<UpdateSource> {
+async fn check_all_uncached(mode: Mode) -> Vec<UpdateSource> {
     let apt = check(
         source("apt", "Sistema (apt)", true, true),
         bin(&["/usr/bin/apt"]),
         &["list", "--upgradable"],
         60,
         parse_apt,
+        mode,
     );
     let flatpak = check(
         source("flatpak", "Flatpak", true, true),
@@ -247,13 +288,14 @@ async fn check_all_uncached() -> Vec<UpdateSource> {
         &["remote-ls", "--updates", "--columns=application,version"],
         90,
         parse_flatpak,
+        mode,
     );
     let snap = async {
         // «All snaps up to date» sale con código 0 pero sin tabla.
         let mut s = source("snap", "Snap", true, true);
         if let Some(p) = bin(&["/usr/bin/snap"]) {
             s.available = true;
-            match output(&p, &["refresh", "--list"], 60).await {
+            match output(&p, &["refresh", "--list"], 60, mode).await {
                 Ok(out) => s.items = parse_snap(&out),
                 Err(e) if e.contains("up to date") || e.contains("al día") => {}
                 Err(e) => s.error = Some(e),
@@ -267,6 +309,7 @@ async fn check_all_uncached() -> Vec<UpdateSource> {
         &["outdated", "--json"],
         90,
         parse_mise,
+        mode,
     );
     let rustup_bin = bin(&["~/.cargo/bin/rustup", "/usr/bin/rustup"]);
     // El rustup de Ubuntu (apt) tiene desactivado «rustup self update»: se actualiza
@@ -284,6 +327,7 @@ async fn check_all_uncached() -> Vec<UpdateSource> {
         } else {
             parse_rustup
         },
+        mode,
     );
     let firmware = check(
         source("firmware", "Firmware (fwupd)", false, true),
@@ -291,8 +335,20 @@ async fn check_all_uncached() -> Vec<UpdateSource> {
         &["get-updates", "--json", "--no-unreported-check"],
         60,
         parse_fwupd,
+        mode,
     );
-    let (a, f, s, m, r, fw) = tokio::join!(apt, flatpak, snap, mise, rustup, firmware);
+    let (a, f, s, m, r, fw) = match mode {
+        Mode::Interactive => tokio::join!(apt, flatpak, snap, mise, rustup, firmware),
+        // Los futuros no hacen nada hasta que se esperan: así van de uno en uno.
+        Mode::Automatic => (
+            apt.await,
+            flatpak.await,
+            snap.await,
+            mise.await,
+            rustup.await,
+            firmware.await,
+        ),
+    };
     vec![a, f, s, m, r, fw]
         .into_iter()
         .filter(|s| s.available)

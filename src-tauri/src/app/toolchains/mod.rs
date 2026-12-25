@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 
 /// Ejecución de programas con argumentos fijos y tiempo máximo (reutilizable fuera de versiones).
 pub(crate) use common::{
-    CmdOutput, dir_size as dir_size_of, remove_version_dir as remove_dir_within, run as run_program,
+    CmdOutput, dir_size as dir_size_of, remove_version_dir as remove_dir_within,
+    run as run_program, run_low_priority,
 };
 
 use crate::error::{AppError, AppResult};

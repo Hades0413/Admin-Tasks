@@ -667,12 +667,8 @@ fn spawn_slow_checks(handle: AppHandle, alerts: Arc<Mutex<AlertEngine>>) {
             }
             let now = Instant::now();
             let mut fired = Vec::new();
-            if let Ok(units) = state.systemd.list_services(ServiceScope::System).await {
-                let failed: HashSet<String> = units
-                    .into_iter()
-                    .filter(|u| u.active_state == "failed")
-                    .map(|u| u.name)
-                    .collect();
+            if let Ok(names) = state.systemd.failed_services(ServiceScope::System).await {
+                let failed: HashSet<String> = names.into_iter().collect();
                 fired.extend(
                     alerts
                         .lock()
@@ -680,12 +676,14 @@ fn spawn_slow_checks(handle: AppHandle, alerts: Arc<Mutex<AlertEngine>>) {
                         .unwrap_or_default(),
                 );
             }
+            // Solo hace falta el número de puerto: sin buscar el proceso dueño
+            // (recorrer los archivos abiertos de todos los procesos es lo caro).
             let exposed: HashSet<u16> =
-                tokio::task::spawn_blocking(|| app::security::ports::listening_sockets(None))
+                tokio::task::spawn_blocking(infra::procfs::read_listening_sockets)
                     .await
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|s| s.exposed && s.protocol.starts_with("tcp"))
+                    .filter(|s| !s.loopback && s.protocol.starts_with("tcp"))
                     .map(|s| s.port)
                     .collect();
             fired.extend(
@@ -736,7 +734,7 @@ fn spawn_slow_checks(handle: AppHandle, alerts: Arc<Mutex<AlertEngine>>) {
                 })
             {
                 last_updates_check = Some(Instant::now());
-                let sources = app::updates::check_all().await;
+                let sources = app::updates::check_background().await;
                 let total: usize = sources.iter().map(|s| s.items.len()).sum();
                 let security = sources
                     .iter()
