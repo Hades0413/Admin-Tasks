@@ -12,7 +12,7 @@ use crate::app::toolchains::{run_low_priority, run_program};
 use crate::error::{AppError, AppResult};
 use crate::helper::TaskReport;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateItem {
     pub name: String,
@@ -20,12 +20,16 @@ pub struct UpdateItem {
     pub available: String,
     /// Actualización de seguridad (repos -security de apt).
     pub security: bool,
+    /// Nombre para mostrar si `name` es un identificador (p. ej. «Proton Mail»).
+    pub label: Option<String>,
+    /// Aviso sobre esta actualización (p. ej. no se puede instalar sola).
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateSource {
-    /// apt, flatpak, snap, mise, rustup, firmware
+    /// apt, flatpak, snap, mise, rustup, firmware, deb
     pub id: &'static str,
     pub name: &'static str,
     pub available: bool,
@@ -89,6 +93,7 @@ fn parse_apt(raw: &str) -> Vec<UpdateItem> {
                 current,
                 available,
                 security: suite.contains("-security"),
+                ..Default::default()
             })
         })
         .collect()
@@ -105,6 +110,7 @@ fn parse_flatpak(raw: &str) -> Vec<UpdateItem> {
                 current: None,
                 available: cols.next().unwrap_or("").trim().to_owned(),
                 security: false,
+                ..Default::default()
             })
         })
         .collect()
@@ -122,6 +128,7 @@ fn parse_snap(raw: &str) -> Vec<UpdateItem> {
                 current: None,
                 available: c.next()?.to_owned(),
                 security: false,
+                ..Default::default()
             })
         })
         .collect()
@@ -141,6 +148,7 @@ fn parse_mise(raw: &str) -> Vec<UpdateItem> {
                 current,
                 available: latest,
                 security: false,
+                ..Default::default()
             })
         })
         .collect()
@@ -158,6 +166,7 @@ fn parse_rustup(raw: &str) -> Vec<UpdateItem> {
                 current: from.split_whitespace().next().map(str::to_owned),
                 available: to.split_whitespace().next()?.to_owned(),
                 security: false,
+                ..Default::default()
             })
         })
         .collect()
@@ -187,6 +196,7 @@ fn parse_fwupd(raw: &str) -> Vec<UpdateItem> {
                 current: d.get("Version").and_then(|x| x.as_str()).map(str::to_owned),
                 available: release.get("Version")?.as_str()?.to_owned(),
                 security: false,
+                ..Default::default()
             })
         })
         .collect()
@@ -337,8 +347,10 @@ async fn check_all_uncached(mode: Mode) -> Vec<UpdateSource> {
         parse_fwupd,
         mode,
     );
-    let (a, f, s, m, r, fw) = match mode {
-        Mode::Interactive => tokio::join!(apt, flatpak, snap, mise, rustup, firmware),
+    // Apps instaladas con un .deb suelto: solo consultas por HTTPS, sin procesos pesados.
+    let deb = crate::app::deb_updates::check();
+    let (a, f, s, m, r, fw, d) = match mode {
+        Mode::Interactive => tokio::join!(apt, flatpak, snap, mise, rustup, firmware, deb),
         // Los futuros no hacen nada hasta que se esperan: así van de uno en uno.
         Mode::Automatic => (
             apt.await,
@@ -347,9 +359,10 @@ async fn check_all_uncached(mode: Mode) -> Vec<UpdateSource> {
             mise.await,
             rustup.await,
             firmware.await,
+            deb.await,
         ),
     };
-    vec![a, f, s, m, r, fw]
+    vec![a, f, s, m, r, fw, d]
         .into_iter()
         .filter(|s| s.available)
         .collect()

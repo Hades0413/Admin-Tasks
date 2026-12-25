@@ -48,6 +48,22 @@ pub async fn run_update(
     updates::update(&id).await
 }
 
+/// Descarga, verifica e instala las actualizaciones de apps .deb elegidas
+/// (solo paquetes del catálogo cerrado; una contraseña para todas).
+#[tauri::command]
+pub async fn update_debs(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    packages: Vec<String>,
+) -> AppResult<Vec<TaskReport>> {
+    let _guard = state.try_maintenance()?;
+    tracing::info!(?packages, "actualización de apps .deb");
+    crate::app::deb_updates::install(&packages, |r| {
+        let _ = tauri::Emitter::emit(&app, crate::PROGRESS_EVENT, r);
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn analyze_space() -> AppResult<SpaceReport> {
     blocking(space::report).await

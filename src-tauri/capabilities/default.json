@@ -82,6 +82,7 @@
     "allow-get-identity",
     "allow-check-updates",
     "allow-run-update",
+    "allow-update-debs",
     "allow-analyze-space",
     "allow-list-mode-apps",
     "allow-set-always-on",

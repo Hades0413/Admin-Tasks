@@ -2,6 +2,18 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versiones según [SemVer](https://semver.org/lang/es/).
 
+## [1.0.6] - 2026-12-25
+
+### Añadido
+- **Actualizaciones → Apps .deb**: busca nuevas versiones de las apps instaladas con un `.deb`
+  suelto (Proton Mail, Proton Pass, Proton Authenticator, Obsidian, Imgo y la propia Admin Tasks).
+  Marca las que quieras (o «Actualizar todo»): se descargan de la web oficial de cada app, se
+  comprueba su suma (SHA-512 de Proton o SHA-256 de GitHub), que el paquete y la versión sean los
+  esperados, se instalan todas con una sola contraseña y los archivos se borran al terminar.
+  - Catálogo cerrado: la interfaz solo envía nombres de paquete, nunca URLs; la descarga solo se
+    acepta desde los dominios oficiales; sin suma publicada no se instala.
+  - Solo versiones estables (en Proton se ignoran las alfa y los accesos anticipados).
+
 ## [1.0.5] - 2026-12-24
 
 ### Rendimiento
@@ -111,6 +123,7 @@ Primera versión pública.
   permisos de Tauri), auditoría de dependencias y escaneo de secretos.
 - Release automática del `.deb` con sumas SHA-256 y procedencia firmada (Sigstore).
 
+[1.0.6]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.6
 [1.0.5]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.5
 [1.0.4]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.4
 [1.0.3]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.3

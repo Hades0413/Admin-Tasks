@@ -670,6 +670,10 @@ export interface UpdateItem {
   current: string | null;
   available: string;
   security: boolean;
+  /** Nombre para mostrar cuando `name` es un identificador (apps .deb). */
+  label: string | null;
+  /** Aviso (p. ej. sin suma de verificación: no se instala sola). */
+  note: string | null;
 }
 
 export interface UpdateSource {

@@ -250,6 +250,8 @@ export const api = {
     /** maxAgeSecs > 0: acepta un resultado reciente (Inicio); sin él, siempre nuevo. */
     check: (maxAgeSecs = 0) => call<UpdateSource[]>("check_updates", { maxAgeSecs }),
     run: (id: string) => call<TaskReport>("run_update", { id }),
+    /** Apps .deb del catálogo: descarga, verifica la suma oficial e instala (una contraseña). */
+    debs: (packages: string[]) => call<TaskReport[]>("update_debs", { packages }),
   },
   space: {
     analyze: () => call<SpaceReport>("analyze_space"),

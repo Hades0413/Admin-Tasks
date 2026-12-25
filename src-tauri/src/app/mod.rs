@@ -11,6 +11,7 @@ pub mod applications;
 pub mod apps_catalog;
 pub mod backup;
 pub mod catalog;
+pub mod deb_updates;
 pub mod detection;
 pub mod dev_services;
 pub mod disks;

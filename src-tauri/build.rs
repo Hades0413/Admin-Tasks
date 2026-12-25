@@ -77,6 +77,7 @@ fn main() {
         "get_identity",
         "check_updates",
         "run_update",
+        "update_debs",
         "analyze_space",
         "list_mode_apps",
         "set_always_on",

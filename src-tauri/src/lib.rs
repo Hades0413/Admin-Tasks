@@ -284,6 +284,7 @@ pub fn run() {
             commands::insights::get_identity,
             commands::insights::check_updates,
             commands::insights::run_update,
+            commands::insights::update_debs,
             commands::insights::analyze_space,
             commands::modes::list_mode_apps,
             commands::modes::set_always_on,
