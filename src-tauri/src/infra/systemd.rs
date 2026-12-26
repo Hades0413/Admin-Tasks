@@ -2,7 +2,7 @@
 //!
 //! No se ejecuta `systemctl` ni ninguna shell: se habla directamente con
 //! `org.freedesktop.systemd1`. Para el bus del sistema se activa el flag
-//! `AllowInteractiveAuth`, de modo que polkit muestra su diálogo nativo
+//! `ALLOW_INTERACTIVE_AUTH`, de modo que polkit muestra su diálogo nativo
 //! de contraseña cuando la acción lo requiere. La aplicación nunca ve ni
 //! almacena credenciales y nunca se ejecuta como root.
 
@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use regex::Regex;
 use zbus::proxy::MethodFlags;
-use zbus::zvariant::OwnedObjectPath;
-use zbus::{Connection, Proxy};
+
+use zbus::{Connection, OwnedObjectPath, Proxy};
 
 use crate::domain::service::{ServiceAction, ServiceScope, UnitStatus};
 use crate::error::{AppError, AppResult};
@@ -242,8 +242,8 @@ impl SystemdClient {
         };
         let manager = self.manager(scope).await?;
         let flags = match scope {
-            ServiceScope::System => MethodFlags::AllowInteractiveAuth.into(),
-            ServiceScope::User => Default::default(),
+            ServiceScope::System => MethodFlags::ALLOW_INTERACTIVE_AUTH,
+            ServiceScope::User => MethodFlags::empty(),
         };
         let names: Vec<&str> = units.iter().map(UnitName::as_str).collect();
 
