@@ -5,12 +5,20 @@ updates:
     schedule: { interval: weekly }
     groups:
       tauri: { patterns: ["tauri", "tauri-*"] }
+    # Tauri 2.13 pasa a webkit2gtk 3 / gtk 0.19 (infra/webview.rs usa webkit2gtk): migración aparte.
+    ignore:
+      - dependency-name: "tauri"
+        versions: [">=2.13"]
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
     groups:
       tauri: { patterns: ["@tauri-apps/*"] }
       react: { patterns: ["react", "react-dom", "@types/react", "@types/react-dom"] }
+    # Deben ir a la par con el crate tauri (2.12): ver la nota de arriba.
+    ignore:
+      - dependency-name: "@tauri-apps/*"
+        versions: [">=2.13"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
