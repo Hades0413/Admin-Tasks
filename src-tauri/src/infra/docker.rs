@@ -78,21 +78,25 @@ impl DockerClient {
     pub async fn perform(&self, id: &str, action: ContainerAction) -> AppResult<()> {
         validate_container_id(id)?;
         let docker = self.connect()?;
+        // Desde bollard 0.22, start/stop distinguen «hecho ahora» de «ya estaba así» (HTTP 304).
+        // Ambos cuentan como éxito: el contenedor queda en el estado pedido.
         match action {
-            ContainerAction::Start => docker.start_container(id, None).await?,
+            ContainerAction::Start => {
+                docker.start_container(id, None).await?;
+            }
             ContainerAction::Stop => {
                 let options = StopContainerOptions {
                     t: Some(STOP_TIMEOUT_SECS),
                     ..Default::default()
                 };
-                docker.stop_container(id, Some(options)).await?
+                docker.stop_container(id, Some(options)).await?;
             }
             ContainerAction::Restart => {
                 let options = RestartContainerOptions {
                     t: Some(STOP_TIMEOUT_SECS),
                     ..Default::default()
                 };
-                docker.restart_container(id, Some(options)).await?
+                docker.restart_container(id, Some(options)).await?;
             }
         }
         Ok(())
