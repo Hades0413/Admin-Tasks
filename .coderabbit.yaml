@@ -1,0 +1,81 @@
+# Revisión automática de CodeRabbit (https://docs.coderabbit.ai/reference/configuration).
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: es-ES
+tone_instructions: "Directo y técnico, en español neutro. Explica el porqué y propone el cambio concreto."
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  in_progress_fortune: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+
+  path_filters:
+    - "!pnpm-lock.yaml"
+    - "!src-tauri/Cargo.lock"
+    - "!src-tauri/gen/**"
+    - "!src-tauri/icons/**"
+    - "!docs/screenshots/**"
+
+  path_instructions:
+    - path: "src-tauri/**/*.rs"
+      instructions: |
+        Backend Rust (edición 2024) de una app Tauri 2 con capas: domain (modelos y traits),
+        app (casos de uso detrás de traits), infra (adaptadores: D-Bus, procesos, archivos),
+        commands (puente con la interfaz, delgado) y helper (tareas privilegiadas).
+        - Respeta SOLID: comprobaciones y tareas nuevas como structs que implementan un trait
+          (abierto/cerrado), inyección de dependencias en state.rs; avisa de código duplicado.
+        - Nunca una shell: procesos con argumentos fijos y entradas validadas.
+        - Sin unwrap/expect fuera de los tests; errores tipados (error.rs).
+        - Optimización: sin bloquear el hilo principal ni sondeos innecesarios; la app vive en
+          la bandeja y su consumo en segundo plano importa.
+        - Archivos del sistema: copia previa, restauración si falla y entrada en el Historial.
+    - path: "src-tauri/src/helper/**"
+      instructions: |
+        Se ejecuta como root vía pkexec. Revisa con rigor: solo identificadores de la lista
+        cerrada de tareas, datos validados, entorno limpio, PATH fijo y tiempo máximo.
+    - path: "src-tauri/src/commands/**"
+      instructions: |
+        Cada comando nuevo debe declararse también en build.rs, en capabilities/default.json
+        y en generate_handler!; avisa si falta alguno.
+    - path: "src-tauri/capabilities/**"
+      instructions: "Mínimo privilegio: un permiso por comando, sin plugins de shell ni de sistema de archivos."
+    - path: "src/**/*.{ts,tsx}"
+      instructions: |
+        Interfaz React + TypeScript estricto. Componentes reutilizables (components/), lógica en
+        hooks y llamadas al backend solo a través de src/api. Sin any, sin secretos en el
+        frontend y sin HTML sin escapar (CSP estricta).
+    - path: "**/*.md"
+      instructions: "Documentación en español. Sin datos personales (correos, rutas de usuario)."
+    - path: ".github/workflows/**"
+      instructions: "Permisos mínimos, acciones fijadas y nada de secretos en registros."
+
+  tools:
+    clippy:
+      enabled: true
+    biome:
+      enabled: true
+    eslint:
+      enabled: false
+    gitleaks:
+      enabled: true
+    shellcheck:
+      enabled: true
+    actionlint:
+      enabled: true
+    markdownlint:
+      enabled: true
+    yamllint:
+      enabled: true
+
+chat:
+  auto_reply: true
