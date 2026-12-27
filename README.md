@@ -210,3 +210,8 @@ Sin interfaz: `admin-tasks --audit` imprime la auditoría de seguridad en JSON (
 | Actualizaciones automáticas de la app (updater de Tauri con firma) | Pendiente |
 | Paquete AppImage y Flatpak | Pendiente |
 | Pruebas E2E en el CI (pantalla virtual) | Pendiente |
+
+## Licencia
+
+[GPL-3.0-or-later](LICENSE) © 2026 Hades0413. Puedes usar, estudiar, modificar y redistribuir Admin Tasks;
+las versiones modificadas que distribuyas deben publicarse con la misma licencia.
