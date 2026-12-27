@@ -41,6 +41,7 @@
   },
   "bundle": {
     "active": true,
+    "licenseFile": "../LICENSE",
     "targets": [
       "deb",
       "appimage"
