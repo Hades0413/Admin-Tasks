@@ -37,5 +37,18 @@ pub fn tune(window: &WebviewWindow) {
     }
 }
 
+/// Termina el proceso web de la ventana. Se llama justo antes de destruirla:
+/// en WebKitGTK `destroy()` puede dejar vivo el `WebKitWebProcess`.
+#[cfg(target_os = "linux")]
+pub fn terminate(window: &WebviewWindow) {
+    use webkit2gtk::WebViewExt;
+    if let Err(err) = window.with_webview(|platform| platform.inner().terminate_web_process()) {
+        tracing::warn!("no se pudo terminar el proceso web: {err}");
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn tune(_window: &WebviewWindow) {}
+
+#[cfg(not(target_os = "linux"))]
+pub fn terminate(_window: &WebviewWindow) {}

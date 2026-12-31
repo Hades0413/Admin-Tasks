@@ -73,6 +73,15 @@ impl<T: Clone> Cached<T> {
     }
 }
 
+/// Espera a que un flujo lleve `quiet` sin emitir (agrupa ráfagas de señales).
+pub async fn settle<S>(stream: &mut S, quiet: std::time::Duration)
+where
+    S: futures_util::Stream + Unpin,
+{
+    use futures_util::StreamExt;
+    while let Ok(Some(_)) = tokio::time::timeout(quiet, stream.next()).await {}
+}
+
 /// Validación de identificadores externos (defensa en profundidad: el helper
 /// privilegiado vuelve a validar con sus propias reglas).
 pub mod validate {
@@ -121,6 +130,17 @@ mod tests {
         assert_eq!(c.get(std::time::Duration::ZERO), None);
         c.clear();
         assert_eq!(c.get(std::time::Duration::from_secs(60)), None);
+    }
+
+    #[tokio::test]
+    async fn settle_consumes_a_burst() {
+        use futures_util::StreamExt;
+        let quiet = std::time::Duration::from_millis(20);
+        let mut burst = futures_util::stream::iter([1, 2, 3]);
+        settle(&mut burst, quiet).await;
+        assert_eq!(burst.next().await, None);
+        let mut idle = futures_util::stream::pending::<u8>();
+        settle(&mut idle, quiet).await;
     }
 
     #[test]

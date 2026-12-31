@@ -29,10 +29,16 @@ fn main() {
         // SAFETY: aún no hay otros hilos; nada lee el entorno a la vez.
         unsafe { std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", vendor) };
     }
+    // El detalle de depuración solo en compilaciones de desarrollo (o con RUST_LOG).
+    let default_log = if cfg!(debug_assertions) {
+        "info,admin_tasks_lib=debug"
+    } else {
+        "info"
+    };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,admin_tasks_lib=debug".into()),
+                .unwrap_or_else(|_| default_log.into()),
         )
         .init();
     if std::env::args().any(|a| a == "--backup") {

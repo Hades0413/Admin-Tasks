@@ -12,6 +12,7 @@ import { ASK_AI_EVENT } from "./lib/askAi";
 import { NAVIGATE_UI_EVENT, ViewIdContext } from "./lib/viewContext";
 import { HomeView, type HomeTarget } from "./features/home/HomeView";
 import { ModesView, type PreviewRequest } from "./features/modes/ModesView";
+import { useDesktopAppearance } from "./hooks/useDesktopAppearance";
 import { useEvent } from "./hooks/useEvent";
 import { useLatestSample } from "./hooks/usePerformance";
 import { usePolling } from "./hooks/usePolling";
@@ -212,7 +213,7 @@ export function App() {
   // Tema: se aplica al arrancar, al cambiarlo en Ajustes y si cambias el de GNOME
   const [themePref, setThemePrefState] = useState<ThemePref>(getThemePref);
   const followsDesktop = themePref === "system" || themePref === "gtk";
-  const { data: desktop } = usePolling(api.appearance.get, followsDesktop ? 30_000 : null, followsDesktop);
+  const desktop = useDesktopAppearance(followsDesktop);
   useEffect(() => applyTheme(themePref, desktop ?? null), [themePref, desktop]);
   // Si se abre una pestaña desde Inicio, la paleta o un aviso, que se vea en el menú
   useEffect(() => {

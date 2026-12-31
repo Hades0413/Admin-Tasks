@@ -102,7 +102,11 @@ pub fn hide_to_tray(window: &WebviewWindow) {
             && !w.is_visible().unwrap_or(true)
         {
             tracing::info!("interfaz liberada (oculta en la bandeja)");
+            crate::infra::webview::terminate(&w);
             let _ = w.destroy();
+            if let Some(state) = app.try_state::<crate::state::AppState>() {
+                state.release_ui_caches();
+            }
             // glibc se queda la memoria liberada «por si acaso»: devolverla al
             // sistema una vez cerrada la interfaz.
             tokio::time::sleep(Duration::from_secs(2)).await;

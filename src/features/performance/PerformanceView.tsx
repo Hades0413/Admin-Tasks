@@ -124,7 +124,7 @@ export const PerformanceView = memo(function PerformanceView({ active, systemInf
         </div>
       </PageHeader>
       {range !== "live" ? (
-        <HistoryPanel range={range} />
+        <HistoryPanel range={range} active={active} />
       ) : (
       <div className="perf-layout">
         <nav className="perf-tiles" aria-label="Recursos">
@@ -152,7 +152,7 @@ export const PerformanceView = memo(function PerformanceView({ active, systemInf
           ) : selected === "network" ? (
             <NetworkDetail samples={samples} last={last} />
           ) : selected.startsWith("disk:") ? (
-            <DiskDetail samples={samples} name={selected.slice(5)} index={last.disks.findIndex((d) => `disk:${d.name}` === selected)} />
+            <DiskDetail active={active} samples={samples} name={selected.slice(5)} index={last.disks.findIndex((d) => `disk:${d.name}` === selected)} />
           ) : (
             <GpuDetail samples={samples} index={Number(selected.slice(4))} />
           )}
@@ -248,7 +248,7 @@ function MemoryDetail({ samples, last }: { samples: PerformanceSample[]; last: P
   );
 }
 
-function DiskDetail({ samples, name, index }: { samples: PerformanceSample[]; name: string; index: number }) {
+function DiskDetail({ samples, name, index, active }: { samples: PerformanceSample[]; name: string; index: number; active: boolean }) {
   const [smart, setSmart] = useState(false);
   const series = useMemo(() => samples.map((s) => findDisk(s, name)), [samples, name]);
   const disk = series.at(-1) as DiskIoSample | undefined;
@@ -256,7 +256,7 @@ function DiskDetail({ samples, name, index }: { samples: PerformanceSample[]; na
   const write = series.map((d) => d?.writeBps ?? 0);
   const max = niceCeil(Math.max(1, ...read.slice(-60), ...write.slice(-60)) * 1.15);
   // Espacio libre de los volúmenes montados de este disco.
-  const { data: volumes } = usePolling(api.system.disks, 15000);
+  const { data: volumes } = usePolling(api.system.disks, 15000, active);
   const ownVolumes = (volumes ?? []).filter((v) => disk?.mounts.includes(v.mountPoint));
 
   if (!disk) return <p className="muted">El disco ya no está conectado.</p>;

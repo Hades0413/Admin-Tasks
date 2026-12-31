@@ -12,6 +12,14 @@ void listen<boolean>("app://visibility", (e) => {
   if (appVisible) visibilityListeners.forEach((fn) => fn());
 }).catch(() => undefined);
 
+/** Avisa cada vez que la ventana vuelve a la vista; devuelve cómo darse de baja. */
+export function onAppVisible(listener: () => void): () => void {
+  visibilityListeners.add(listener);
+  return () => {
+    visibilityListeners.delete(listener);
+  };
+}
+
 export function isAppVisible(): boolean {
   return appVisible && !document.hidden;
 }
@@ -73,10 +81,10 @@ export function usePolling<T>(fetcher: () => Promise<T>, intervalMs: number | nu
     }, intervalMs);
     // Al volver a mostrar la ventana, datos frescos sin esperar al siguiente intervalo.
     const onVisible = () => void refresh();
-    visibilityListeners.add(onVisible);
+    const unsubscribe = onAppVisible(onVisible);
     return () => {
       window.clearInterval(id);
-      visibilityListeners.delete(onVisible);
+      unsubscribe();
     };
   }, [enabled, intervalMs, refresh]);
 

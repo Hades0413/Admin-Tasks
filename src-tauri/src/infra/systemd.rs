@@ -102,6 +102,11 @@ impl SystemdClient {
         Ok(Self { system, session })
     }
 
+    /// Conexión al bus de sesión (la comparten otros adaptadores).
+    pub fn session(&self) -> Option<&Connection> {
+        self.session.as_ref()
+    }
+
     fn connection(&self, scope: ServiceScope) -> AppResult<&Connection> {
         match scope {
             ServiceScope::System => Ok(&self.system),

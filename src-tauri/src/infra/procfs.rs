@@ -226,6 +226,18 @@ pub fn parse_connections(content: &str, protocol: &'static str, ipv6: bool) -> V
         .collect()
 }
 
+/// Hilos de un proceso (campo `num_threads` de `/proc/<pid>/stat`).
+pub fn thread_count(pid: u32) -> Option<u32> {
+    parse_thread_count(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+pub fn parse_thread_count(stat: &str) -> Option<u32> {
+    // El nombre, entre paréntesis, puede llevar espacios y paréntesis: se cuenta
+    // desde el último «)». `num_threads` es el campo 20 (el 18.º tras el nombre).
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(17)?.parse().ok()
+}
+
 /// Inodo de socket → (pid, nombre). Solo se resuelven los procesos cuyo
 /// `/proc/<pid>/fd` es legible (los del usuario); el resto queda sin dueño.
 pub fn socket_owners() -> HashMap<u64, (u32, String)> {
@@ -267,6 +279,13 @@ pub fn socket_owners() -> HashMap<u64, (u32, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn threads_from_stat() {
+        let stat = "42 (a (b) c) S 1 42 42 0 -1 4194560 1 0 0 0 5 3 0 0 20 0 7 0 100 0 0";
+        assert_eq!(parse_thread_count(stat), Some(7));
+        assert_eq!(parse_thread_count("basura"), None);
+    }
 
     #[test]
     fn diskstats_per_physical_disk() {

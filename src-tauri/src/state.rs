@@ -1,6 +1,7 @@
 //! Estado compartido de la aplicación (inyección de dependencias manual).
 
 use std::collections::VecDeque;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::app::catalog::Catalog;
@@ -55,6 +56,8 @@ pub struct AppState {
     pub scan_lock: tokio::sync::Mutex<()>,
     /// Evita solapar tareas de mantenimiento/perfiles (apt no admite concurrencia).
     pub maintenance_lock: tokio::sync::Mutex<()>,
+    /// Los cambios de tema llegan por señal (no hace falta sondear).
+    pub appearance_watched: AtomicBool,
 }
 
 impl AppState {
@@ -62,10 +65,6 @@ impl AppState {
         let settings = Settings::load();
         let systemd = SystemdClient::connect().await?;
         let catalog = Catalog::load()?;
-        let processes = tokio::task::spawn_blocking(ProcessTracker::new)
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))?;
-
         let home = dirs::home_dir().ok_or_else(|| AppError::Internal("sin HOME".into()))?;
         let history = dirs::data_dir()
             .map(|d| d.join("admin-tasks/metrics.db"))
@@ -85,11 +84,19 @@ impl AppState {
             systemd,
             docker: DockerClient,
             scanner: Scanner::with_default_checks(),
-            processes: Arc::new(Mutex::new(processes)),
+            processes: Arc::new(Mutex::new(ProcessTracker::new())),
+            appearance_watched: AtomicBool::new(false),
             performance: PerformanceHistory::default(),
             scan_lock: tokio::sync::Mutex::new(()),
             maintenance_lock: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// Suelta lo que solo sirve a la interfaz (se ha destruido la ventana).
+    pub fn release_ui_caches(&self) {
+        if let Ok(mut processes) = self.processes.lock() {
+            processes.release();
+        }
     }
 
     /// Copia de los ajustes actuales.

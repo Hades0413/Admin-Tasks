@@ -36,11 +36,11 @@ const STALE_BACKUP_MS: u64 = 7 * 86_400_000;
 
 impl AlertEngine {
     fn fire(&mut self, now: Instant, key: String, title: String, body: String) -> Option<Alert> {
-        if self
-            .last_fired
-            .get(&key)
-            .is_some_and(|t| now.duration_since(*t) < COOLDOWN)
-        {
+        // Una entrada vencida ya no silencia nada: se descarta para no acumular
+        // claves (puertos, servicios…) mientras la app siga en la bandeja.
+        self.last_fired
+            .retain(|_, t| now.duration_since(*t) < COOLDOWN);
+        if self.last_fired.contains_key(&key) {
             return None;
         }
         self.last_fired.insert(key.clone(), now);
@@ -402,6 +402,22 @@ mod tests {
             e.on_sample(&sample(20.0, 10), &cfg, t0 + Duration::from_secs(21))
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn expired_cooldowns_are_pruned() {
+        let mut e = AlertEngine::default();
+        let t0 = Instant::now();
+        assert!(
+            e.fire(t0, "port-1".into(), "t".into(), "b".into())
+                .is_some()
+        );
+        assert!(
+            e.fire(t0 + COOLDOWN, "port-2".into(), "t".into(), "b".into())
+                .is_some()
+        );
+        assert_eq!(e.last_fired.len(), 1);
+        assert!(e.last_fired.contains_key("port-2"));
     }
 
     #[test]

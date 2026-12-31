@@ -12,11 +12,26 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
     al actualizar los índices quisiera instalar o quitar algo que no estaba en la lista confirmada.
   - «Actualizar todo» nunca la lanza por su cuenta.
 
+### Rendimiento
+- **Muchos menos archivos abiertos**: la lista de procesos ya no recorre cada hilo de cada programa
+  ni deja abierto un archivo por proceso. En la bandeja, recién arrancada: de **873 descriptores a
+  33**, de 18 hilos a 13 y de 68 a 62 MB de memoria (comparado con la 1.0.6 en el mismo equipo).
+  Con la ventana abierta, de ~890 descriptores a ~62.
+- La lista de procesos solo se construye al abrir **Procesos** y se suelta al liberar la interfaz.
+- **Tema**: los cambios de GNOME llegan por señal del portal de ajustes (ya no se lanza `gsettings`
+  cada 30 s). Sin portal, se consulta cada 60 s y solo con la ventana visible.
+- El historial y los volúmenes de **Rendimiento** no se refrescan con la pestaña oculta.
+- **Red** reutiliza durante 5 s el recorrido de procesos propietarios (antes 2,5 s).
+- El registro de depuración solo está activo en compilaciones de desarrollo (o con `RUST_LOG`).
+
 ### Corregido
 - Ya no dice «Sistema actualizado» cuando quedan paquetes retenidos.
 - «Actualizar todo» no repite Snap ni Flatpak después de actualizar el sistema (que ya los incluye):
   vuelve a comprobar y solo lanza lo que siga pendiente.
 - La lista de apt ya no se recorta cuando hay muchas actualizaciones pendientes.
+- **Procesos → Hilos** contaba uno de menos en los programas con varios hilos.
+- El seguimiento de copias, rescates y restauraciones ya no deja temporizadores al cerrar su vista.
+- El registro de avisos ya emitidos no crece sin límite.
 
 ## [1.0.6] - 2026-12-25
 
