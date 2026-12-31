@@ -553,6 +553,7 @@ pub async fn run(id: &str, selected_residues: &[String]) -> AppResult<Vec<TaskRe
                     "flatpak devolvió un error".into()
                 },
                 freed_bytes: plan.app.size_bytes,
+                kept_back: 0,
                 output: String::from_utf8_lossy(&out.stderr).into_owned(),
             });
             if !ok {
@@ -573,6 +574,7 @@ pub async fn run(id: &str, selected_residues: &[String]) -> AppResult<Vec<TaskRe
                 ok: true,
                 message: format!("/opt/{key} eliminado"),
                 freed_bytes: plan.app.size_bytes,
+                kept_back: 0,
                 output: String::new(),
             });
         }
@@ -587,6 +589,7 @@ pub async fn run(id: &str, selected_residues: &[String]) -> AppResult<Vec<TaskRe
                 ok: true,
                 message: format!("{} eliminada", plan.app.name),
                 freed_bytes: plan.app.size_bytes,
+                kept_back: 0,
                 output: String::new(),
             });
         }
@@ -621,6 +624,7 @@ pub async fn run(id: &str, selected_residues: &[String]) -> AppResult<Vec<TaskRe
             ok: failed.is_empty(),
             message: format!("{removed} restos eliminados de tu carpeta personal"),
             freed_bytes: freed,
+            kept_back: 0,
             output: failed.join("\n"),
         });
     }

@@ -224,6 +224,8 @@ export interface TaskReport {
   message: string;
   freedBytes: number;
   output: string;
+  /** Paquetes de apt que siguen retenidos tras actualizar el sistema. */
+  keptBack: number;
 }
 
 // ── Mantenimiento ──
@@ -684,6 +686,14 @@ export interface UpdateSource {
   error: string | null;
   canUpdate: boolean;
   needsAuth: boolean;
+  /** Retenidos que solo aplica la actualización completa (solo apt). */
+  held: string[];
+  fullUpgrade: FullUpgrade;
+}
+
+export interface FullUpgrade {
+  installNew: string[];
+  remove: string[];
 }
 
 // ── Espacio ──

@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::app::toolchains::{run_low_priority, run_program};
+use crate::app::toolchains::{CmdOutput, run_low_priority, run_parseable, run_program};
+use crate::domain::apt::{self, FullUpgrade};
 use crate::error::{AppError, AppResult};
 use crate::helper::TaskReport;
 
@@ -24,6 +25,9 @@ pub struct UpdateItem {
     pub label: Option<String>,
     /// Aviso sobre esta actualización (p. ej. no se puede instalar sola).
     pub note: Option<String>,
+    /// Arquitectura (solo apt), para casar con las simulaciones.
+    #[serde(skip)]
+    pub arch: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -38,6 +42,10 @@ pub struct UpdateSource {
     pub error: Option<String>,
     pub can_update: bool,
     pub needs_auth: bool,
+    /// Retenidos que solo aplica la actualización completa (solo apt).
+    pub held: Vec<String>,
+    /// Lo que esa actualización instalaría y quitaría (solo apt).
+    pub full_upgrade: FullUpgrade,
 }
 
 fn bin(candidates: &[&str]) -> Option<PathBuf> {
@@ -68,6 +76,23 @@ async fn output(program: &Path, args: &[&str], secs: u64, mode: Mode) -> Result<
         // Más margen: a prioridad baja puede tardar más si el equipo está ocupado.
         Mode::Automatic => run_low_priority(program, args, timeout * 2).await,
     };
+    outcome(result)
+}
+
+/// Como [`output`], pero en inglés y sin recortar: para interpretar apt.
+async fn output_parseable(
+    program: &Path,
+    args: &[&str],
+    secs: u64,
+    mode: Mode,
+) -> Result<String, String> {
+    let timeout = Duration::from_secs(secs);
+    let low = mode == Mode::Automatic;
+    let timeout = if low { timeout * 2 } else { timeout };
+    outcome(run_parseable(program, args, timeout, low).await)
+}
+
+fn outcome(result: AppResult<CmdOutput>) -> Result<String, String> {
     match result {
         Ok(o) if o.success => Ok(o.output),
         Ok(o) => Err(o.output.lines().last().unwrap_or("error").to_owned()),
@@ -93,6 +118,11 @@ fn parse_apt(raw: &str) -> Vec<UpdateItem> {
                 current,
                 available,
                 security: suite.contains("-security"),
+                arch: rest
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_owned(),
                 ..Default::default()
             })
         })
@@ -218,7 +248,59 @@ fn source(
         error: None,
         can_update,
         needs_auth,
+        held: Vec::new(),
+        full_upgrade: FullUpgrade::default(),
     }
+}
+
+/// apt: lo pendiente y, si `upgrade` dejaría algo fuera, lo que exigiría la
+/// actualización completa. Las simulaciones no necesitan root.
+async fn check_apt(mode: Mode) -> UpdateSource {
+    let mut s = source("apt", "Sistema (apt)", true, true);
+    let Some(apt_bin) = bin(&["/usr/bin/apt"]) else {
+        return s;
+    };
+    s.available = true;
+    match output_parseable(&apt_bin, &["list", "--upgradable"], 60, mode).await {
+        Ok(out) => s.items = parse_apt(&out),
+        Err(e) => s.error = Some(e),
+    }
+    if s.items.is_empty() {
+        return s;
+    }
+    if let Some(apt_get) = bin(&["/usr/bin/apt-get"]) {
+        match simulate_held(&apt_get, &s.items, mode).await {
+            Ok((held, plan)) => (s.held, s.full_upgrade) = (held, plan),
+            // Sin este dato la lista sigue valiendo; el ayudante informa al actualizar.
+            Err(e) => tracing::warn!(error = %e, "no se pudieron calcular los retenidos"),
+        }
+    }
+    s
+}
+
+async fn simulate_held(
+    apt_get: &Path,
+    items: &[UpdateItem],
+    mode: Mode,
+) -> Result<(Vec<String>, FullUpgrade), String> {
+    let simulate = |command: &'static str| async move {
+        let args = ["-s", "-o", "Debug::NoLocking=1", command];
+        output_parseable(apt_get, &args, 60, mode).await
+    };
+    let upgrade = simulate("upgrade").await?;
+    let applied: std::collections::HashSet<(&str, &str)> = apt::installs(&upgrade)
+        .map(|p| (apt::package_name(p.token), p.arch))
+        .collect();
+    let upgradable: Vec<(&str, &str)> = items
+        .iter()
+        .map(|i| (i.name.as_str(), i.arch.as_str()))
+        .collect();
+    // Si `upgrade` lo aplica todo, no hace falta la segunda simulación.
+    if upgradable.iter().all(|k| applied.contains(k)) {
+        return Ok(Default::default());
+    }
+    let full = simulate("full-upgrade").await?;
+    Ok(apt::held_back(&upgradable, &upgrade, &full))
 }
 
 async fn check(
@@ -284,14 +366,7 @@ pub fn invalidate_cache() {
 }
 
 async fn check_all_uncached(mode: Mode) -> Vec<UpdateSource> {
-    let apt = check(
-        source("apt", "Sistema (apt)", true, true),
-        bin(&["/usr/bin/apt"]),
-        &["list", "--upgradable"],
-        60,
-        parse_apt,
-        mode,
-    );
+    let apt = check_apt(mode);
     let flatpak = check(
         source("flatpak", "Flatpak", true, true),
         bin(&["/usr/bin/flatpak"]),
@@ -380,6 +455,7 @@ fn report(task: &str, out: crate::app::toolchains::CmdOutput, ok_msg: &str) -> T
             format!("{task}: la actualización falló")
         },
         freed_bytes: 0,
+        kept_back: 0,
         output: out.output,
     }
 }
@@ -430,6 +506,7 @@ mod tests {
             ("openssl", true, Some("3.0.13-0ubuntu3.5"))
         );
         assert!(!v[1].security);
+        assert_eq!(v[0].arch, "amd64");
     }
 
     #[test]

@@ -139,6 +139,7 @@ fn report(task: impl Into<String>, ok: bool, message: impl Into<String>) -> Task
         ok,
         message: message.into(),
         freed_bytes: 0,
+        kept_back: 0,
         output: String::new(),
     }
 }

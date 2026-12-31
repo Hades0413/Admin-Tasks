@@ -40,6 +40,7 @@ pub(super) fn report(task: &str, ok: bool, message: String, output: String) -> T
         ok,
         message,
         freed_bytes: 0,
+        kept_back: 0,
         output,
     }
 }

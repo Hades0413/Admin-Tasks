@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 /// Ejecución de programas con argumentos fijos y tiempo máximo (reutilizable fuera de versiones).
 pub(crate) use common::{
     CmdOutput, dir_size as dir_size_of, remove_version_dir as remove_dir_within,
-    run as run_program, run_low_priority,
+    run as run_program, run_low_priority, run_parseable,
 };
 
 use crate::error::{AppError, AppResult};
@@ -148,6 +148,7 @@ pub(crate) fn ok(task: &str, message: impl Into<String>) -> TaskReport {
         ok: true,
         message: message.into(),
         freed_bytes: 0,
+        kept_back: 0,
         output: String::new(),
     }
 }

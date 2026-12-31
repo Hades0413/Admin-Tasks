@@ -2,6 +2,7 @@ import { call } from "./client";
 import type {
   ActionEntry,
   FirewallStatus,
+  FullUpgrade,
   BackupSettings,
   BackupSnapshot,
   BackupStatus,
@@ -247,6 +248,8 @@ export const api = {
   },
   updates: {
     systemUpdate: () => call<TaskReport>("system_update"),
+    /** `full-upgrade`: solo instala y quita lo que el usuario confirmó (`approved`). */
+    systemFullUpgrade: (approved: FullUpgrade) => call<TaskReport>("system_full_upgrade", { approved }),
     /** maxAgeSecs > 0: acepta un resultado reciente (Inicio); sin él, siempre nuevo. */
     check: (maxAgeSecs = 0) => call<UpdateSource[]>("check_updates", { maxAgeSecs }),
     run: (id: string) => call<TaskReport>("run_update", { id }),

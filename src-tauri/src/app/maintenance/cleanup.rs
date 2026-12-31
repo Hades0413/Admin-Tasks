@@ -453,6 +453,7 @@ impl Cleanup {
                 ok: true,
                 message: format!("{}: hecho", def.title),
                 freed_bytes: freed,
+                kept_back: 0,
                 output: String::new(),
             };
             on_report(&report);
@@ -472,6 +473,7 @@ impl Cleanup {
                     ok: true,
                     message: format!("{}: omitido, Docker está apagado", def.title),
                     freed_bytes: 0,
+                    kept_back: 0,
                     output: String::new(),
                 };
                 on_report(&report);
@@ -484,6 +486,7 @@ impl Cleanup {
                     ok: true,
                     message: format!("{}: hecho", def.title),
                     freed_bytes: freed,
+                    kept_back: 0,
                     output: String::new(),
                 },
                 Err(err) => TaskReport {
@@ -491,6 +494,7 @@ impl Cleanup {
                     ok: false,
                     message: err.to_string(),
                     freed_bytes: 0,
+                    kept_back: 0,
                     output: String::new(),
                 },
             };
@@ -515,6 +519,7 @@ impl Cleanup {
                     ok: false,
                     message: err.to_string(),
                     freed_bytes: 0,
+                    kept_back: 0,
                     output: String::new(),
                 }),
             }

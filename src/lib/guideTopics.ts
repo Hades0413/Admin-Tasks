@@ -130,6 +130,7 @@ export const TOPICS: Topic[] = [
     what: "Actualiza el sistema, Flatpak, Snap, lenguajes (mise), Rust y firmware desde un solo sitio. Con Timeshift puedes crear un punto de restauración antes de actualizar.",
     how: [
       "Pulsa «Comprobar» y luego «Actualizar» en cada origen o «Actualizar todo».",
+      "Si apt retiene paquetes (exigen instalar o quitar otros), «Actualización completa» muestra qué cambiará antes de aplicarlo.",
       "Punto de restauración: instala Timeshift, ábrelo una vez y elige el tipo RSYNC y el disco donde guardar los puntos.",
       "Activa «Crear un punto antes de actualizar»: si el punto falla, no se actualiza.",
       "Para volver atrás pulsa «Restaurar…»: se hace desde Timeshift, que reinicia de forma segura.",

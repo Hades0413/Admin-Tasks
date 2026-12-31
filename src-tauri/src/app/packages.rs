@@ -420,6 +420,7 @@ pub fn install_appimage(
         ok: true,
         message: format!("{} instalada en {}", meta.name, dir.display()),
         freed_bytes: 0,
+        kept_back: 0,
         output: String::new(),
     })
 }
@@ -470,6 +471,7 @@ pub fn remove_appimage(name: &str) -> AppResult<TaskReport> {
         ok: true,
         message: format!("{name} desinstalada"),
         freed_bytes: freed,
+        kept_back: 0,
         output: String::new(),
     })
 }

@@ -180,6 +180,7 @@ where
                 ok: false,
                 message: format!("{}: {e}", it.title),
                 freed_bytes: 0,
+                kept_back: 0,
                 output: String::new(),
             },
         };

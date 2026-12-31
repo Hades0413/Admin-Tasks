@@ -378,6 +378,7 @@ pub async fn mount(path: &str, mount: bool) -> AppResult<TaskReport> {
             )
         },
         freed_bytes: 0,
+        kept_back: 0,
         output: out.output,
     })
 }
