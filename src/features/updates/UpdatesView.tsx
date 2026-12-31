@@ -6,6 +6,7 @@ import { EmptyState, PageHeader } from "../../components/Common";
 import { Modal } from "../../components/Modal";
 import { notifyError } from "../../lib/notify";
 import { useToast } from "../../components/Toast";
+import { HeldPackages } from "./HeldPackages";
 import { RestorePointCard } from "./RestorePointCard";
 
 /** Apps .deb que se pueden instalar solas (las que tienen suma oficial). */
@@ -52,7 +53,14 @@ export function UpdatesView({ active }: { active: boolean }) {
     }
   };
 
-  const update = async (s: UpdateSource) => {
+  /** Muestra el resultado de actualizar un origen; los retenidos no son «todo al día». */
+  const announce = (name: string, r: TaskReport) => {
+    const kind = !r.ok ? "error" : r.keptBack > 0 ? "info" : "success";
+    toast.push(kind, r.ok ? `${name}: ${r.message}` : `${name}: error`, r.ok ? undefined : r.message);
+    if (!r.ok && r.output) setOutput({ title: name, text: r.output });
+  };
+
+  const update = async (s: UpdateSource, run?: () => Promise<TaskReport>) => {
     setBusy(s.id);
     try {
       if (s.id === "deb") {
@@ -61,9 +69,8 @@ export function UpdatesView({ active }: { active: boolean }) {
         return;
       }
       // apt va por la tarea cerrada del ayudante (pide contraseña con polkit)
-      const r = s.id === "apt" ? await api.updates.systemUpdate() : await api.updates.run(s.id);
-      toast.push(r.ok ? "success" : "error", r.ok ? `${s.name}: ${r.message}` : `${s.name}: error`, r.ok ? undefined : r.message);
-      if (!r.ok && r.output) setOutput({ title: s.name, text: r.output });
+      const apply = run ?? (s.id === "apt" ? api.updates.systemUpdate : () => api.updates.run(s.id));
+      announce(s.name, await apply());
       await check();
     } catch (err) {
       notifyError(toast, err, `${s.name}: error`);
@@ -80,30 +87,56 @@ export function UpdatesView({ active }: { active: boolean }) {
   const total = (sources ?? []).reduce((a, s) => a + s.items.length, 0);
 
   // Uno tras otro: apt primero (el sistema), luego el resto. Se detiene si cancelas la contraseña.
+  // `system-update` ya actualiza Snap y Flatpak del sistema: tras él se vuelve a
+  // comprobar y solo se lanza lo que siga pendiente (p. ej. Flatpak del usuario),
+  // sin repetir trabajo ni pedir la contraseña dos veces.
   const updateAll = async () => {
     const pending = (sources ?? []).filter((s) => s.canUpdate && s.items.length > 0);
     setBusy("all");
     let failed = 0;
-    for (const s of pending) {
-      try {
-        if (s.id === "deb") {
-          const pkgs = installable(s).map((i) => i.name);
-          if (pkgs.length) failed += (await runDebs(pkgs)) > 0 ? 1 : 0;
-          continue;
+    let keptBack = 0;
+    const cancelled = (err: unknown) => err instanceof ApiError && err.kind === "authRejected";
+    try {
+      let rest = pending;
+      if (pending.some((s) => s.id === "apt")) {
+        rest = pending.filter((s) => s.id !== "apt");
+        try {
+          const r = await api.updates.systemUpdate();
+          keptBack = r.keptBack;
+          if (!r.ok) failed++;
+          const fresh = await api.updates.check(0);
+          setSources(fresh);
+          rest = fresh.filter((f) => f.items.length > 0 && rest.some((s) => s.id === f.id));
+        } catch (err) {
+          if (cancelled(err)) throw err;
+          failed++;
         }
-        const r = s.id === "apt" ? await api.updates.systemUpdate() : await api.updates.run(s.id);
-        if (!r.ok) failed++;
-      } catch (err) {
-        if (err instanceof ApiError && err.kind === "authRejected") {
-          toast.push("info", "Cancelado");
-          setBusy(null);
-          return;
-        }
-        failed++;
       }
+      for (const s of rest) {
+        try {
+          if (s.id === "deb") {
+            const pkgs = installable(s).map((i) => i.name);
+            if (pkgs.length) failed += (await runDebs(pkgs)) > 0 ? 1 : 0;
+            continue;
+          }
+          const r = await api.updates.run(s.id);
+          if (!r.ok) failed++;
+        } catch (err) {
+          if (cancelled(err)) throw err;
+          failed++;
+        }
+      }
+    } catch {
+      // Solo llega aquí una contraseña cancelada.
+      toast.push("info", "Cancelado");
+      setBusy(null);
+      return;
     }
     setBusy(null);
-    toast.push(failed ? "error" : "success", failed ? `${failed} origen(es) fallaron` : "Todo actualizado");
+    if (failed) toast.push("error", `${failed} origen(es) fallaron`);
+    else if (keptBack) {
+      toast.push("info", `Actualizado, pero quedan ${keptBack} paquete(s) retenido(s)`, "Revisa «Sistema (apt)».");
+    } else toast.push("success", "Todo actualizado");
     await check();
   };
 
@@ -165,6 +198,12 @@ export function UpdatesView({ active }: { active: boolean }) {
                   )}
                 </header>
                 {s.error && <p className="warn-text small">{s.error}</p>}
+                <HeldPackages
+                  source={s}
+                  disabled={busy !== null}
+                  running={busy === s.id}
+                  onFullUpgrade={() => void update(s, api.updates.systemFullUpgrade)}
+                />
                 {s.items.length > 0 && (
                   <ul className="version-list">
                     {s.items.slice(0, 40).map((i) => (

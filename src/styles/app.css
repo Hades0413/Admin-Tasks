@@ -2427,3 +2427,13 @@ kbd {
     justify-content: flex-start;
   }
 }
+
+/* Actualizaciones: paquetes retenidos */
+.held-packages {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.package-list {
+  max-height: 180px;
+  overflow-y: auto;
+}
