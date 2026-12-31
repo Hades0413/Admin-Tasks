@@ -328,6 +328,8 @@ pub async fn check() -> UpdateSource {
         error: None,
         can_update: true,
         needs_auth: true,
+        held: Vec::new(),
+        full_upgrade: Default::default(),
     };
     let installed = installed_versions().await;
     if installed.is_empty() {
@@ -357,6 +359,7 @@ pub async fn check() -> UpdateSource {
                     note: r.checksum.is_none().then(|| {
                         "La fuente no publica suma de verificación: actualízala a mano".to_owned()
                     }),
+                    arch: String::new(),
                 });
             }
             Ok(_) => {}
@@ -519,6 +522,7 @@ fn failed(package: &str, message: String) -> TaskReport {
         ok: false,
         message,
         freed_bytes: 0,
+        kept_back: 0,
         output: String::new(),
     }
 }

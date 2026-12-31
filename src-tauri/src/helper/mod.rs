@@ -32,6 +32,9 @@ pub struct TaskReport {
     pub freed_bytes: u64,
     /// Últimas líneas de salida del programa (para el visor de detalles).
     pub output: String,
+    /// Paquetes de apt que siguen retenidos tras actualizar el sistema.
+    #[serde(default)]
+    pub kept_back: u32,
 }
 
 pub const HELPER_FLAG: &str = "--helper";

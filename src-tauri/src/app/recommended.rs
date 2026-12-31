@@ -183,6 +183,7 @@ pub async fn flatpak(id: &str, install: bool) -> AppResult<TaskReport> {
         ok: out.success,
         message: msg,
         freed_bytes: 0,
+        kept_back: 0,
         output: out.output,
     })
 }

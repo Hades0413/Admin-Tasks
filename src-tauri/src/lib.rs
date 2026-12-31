@@ -260,6 +260,7 @@ pub fn run() {
             commands::history::timeshift_create,
             commands::history::timeshift_delete,
             commands::history::system_update,
+            commands::history::system_full_upgrade,
             commands::history::list_recommended_tools,
             commands::history::install_recommended_tool,
             commands::history::open_timeshift,

@@ -57,6 +57,7 @@ fn report(task: &str, ok: bool, message: String) -> TaskReport {
         ok,
         message,
         freed_bytes: 0,
+        kept_back: 0,
         output: String::new(),
     }
 }

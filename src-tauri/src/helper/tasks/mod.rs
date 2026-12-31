@@ -34,6 +34,8 @@ pub enum RootTask {
     RotatedLogs,
     // ── Mantenimiento ──
     SystemUpdate,
+    /// `full-upgrade`: instala y quita lo que haga falta (con confirmación).
+    SystemFullUpgrade,
     /// `snap refresh`: snapd rechaza al usuario sin terminal («access denied»).
     SnapRefresh,
     DpkgRepair,
@@ -84,6 +86,7 @@ pub enum RootTask {
     TimeshiftCreate,
     /// Punto de restauración y, solo si se creó bien, actualización del sistema.
     SystemUpdateSnapshot,
+    SystemFullUpgradeSnapshot,
     TimeshiftList,
     TimeshiftDelete(String),
 }
@@ -103,6 +106,7 @@ impl RootTask {
             "flatpak-unused" => Self::FlatpakUnused,
             "rotated-logs" => Self::RotatedLogs,
             "system-update" => Self::SystemUpdate,
+            "system-full-upgrade" => Self::SystemFullUpgrade,
             "snap-refresh" => Self::SnapRefresh,
             "dpkg-repair" => Self::DpkgRepair,
             "reset-failed" => Self::ResetFailed,
@@ -115,6 +119,7 @@ impl RootTask {
             "sudo-audit" => Self::SudoAudit,
             "timeshift-create" => Self::TimeshiftCreate,
             "system-update-snapshot" => Self::SystemUpdateSnapshot,
+            "system-full-upgrade-snapshot" => Self::SystemFullUpgradeSnapshot,
             "timeshift-list" => Self::TimeshiftList,
             other => {
                 let (kind, arg) = other.split_once(':').ok_or_else(|| other.to_owned())?;
@@ -184,6 +189,7 @@ impl RootTask {
             Self::FlatpakUnused => "flatpak-unused".into(),
             Self::RotatedLogs => "rotated-logs".into(),
             Self::SystemUpdate => "system-update".into(),
+            Self::SystemFullUpgrade => "system-full-upgrade".into(),
             Self::SnapRefresh => "snap-refresh".into(),
             Self::DpkgRepair => "dpkg-repair".into(),
             Self::ResetFailed => "reset-failed".into(),
@@ -217,6 +223,7 @@ impl RootTask {
             Self::KeyringRemove(f) => format!("keyring-remove:{f}"),
             Self::TimeshiftCreate => "timeshift-create".into(),
             Self::SystemUpdateSnapshot => "system-update-snapshot".into(),
+            Self::SystemFullUpgradeSnapshot => "system-full-upgrade-snapshot".into(),
             Self::TimeshiftList => "timeshift-list".into(),
             Self::TimeshiftDelete(n) => format!("timeshift-delete:{n}"),
         }
@@ -224,7 +231,8 @@ impl RootTask {
 
     pub fn run(&self) -> TaskReport {
         let before = process::free_bytes("/");
-        let (ok, message, output, explicit_freed) = self.execute();
+        let mut kept_back = 0;
+        let (ok, message, output, explicit_freed) = self.execute(&mut kept_back);
         let freed =
             explicit_freed.unwrap_or_else(|| process::free_bytes("/").saturating_sub(before));
         TaskReport {
@@ -232,11 +240,12 @@ impl RootTask {
             ok,
             message,
             freed_bytes: freed,
+            kept_back,
             output,
         }
     }
 
-    fn execute(&self) -> (bool, String, String, Option<u64>) {
+    fn execute(&self, kept_back: &mut u32) -> (bool, String, String, Option<u64>) {
         match self {
             Self::AptClean => {
                 let a = process::run("apt-get", &["clean"], 5 * MIN);
@@ -338,7 +347,12 @@ impl RootTask {
                     Some(stats.bytes),
                 )
             }
-            Self::SystemUpdate => system_update(),
+            Self::SystemUpdate => unpack(system_update(AptUpgrade::Safe), kept_back),
+            Self::SystemFullUpgrade => unpack(system_update(AptUpgrade::Full), kept_back),
+            Self::SystemUpdateSnapshot => unpack(snapshot_and_update(AptUpgrade::Safe), kept_back),
+            Self::SystemFullUpgradeSnapshot => {
+                unpack(snapshot_and_update(AptUpgrade::Full), kept_back)
+            }
             Self::SnapRefresh => snap_refresh(),
             Self::DpkgRepair => {
                 let a = process::run(
@@ -534,19 +548,6 @@ impl RootTask {
             Self::AptSourceRemove(f) => apt_source_remove(f),
             Self::KeyringRemove(f) => keyring_remove(f),
             Self::TimeshiftCreate => timeshift_create(),
-            Self::SystemUpdateSnapshot => {
-                let (ok, msg, out, _) = timeshift_create();
-                if !ok {
-                    return (false, format!("No se actualizó: {msg}"), out, Some(0));
-                }
-                let (ok, umsg, uout, freed) = system_update();
-                (
-                    ok,
-                    format!("Punto de restauración creado. {umsg}"),
-                    format!("{out}\n{uout}"),
-                    freed,
-                )
-            }
             Self::TimeshiftList => {
                 let o = process::run("timeshift", &["--list", "--scripted"], 2 * MIN);
                 (
@@ -616,6 +617,11 @@ impl RootTask {
             }
         }
     }
+}
+
+fn unpack(u: UpdateOutcome, kept_back: &mut u32) -> (bool, String, String, Option<u64>) {
+    *kept_back = u.kept_back;
+    (u.ok, u.message, u.log, Some(0))
 }
 
 fn done(o: Outcome, success_msg: &str) -> (bool, String, String, Option<u64>) {
@@ -816,6 +822,8 @@ mod tests {
             "flatpak-unused",
             "rotated-logs",
             "system-update",
+            "system-full-upgrade",
+            "system-full-upgrade-snapshot",
             "snap-refresh",
             "dpkg-repair",
             "reset-failed",

@@ -140,6 +140,7 @@ async fn run_undo(app: &AppHandle, state: &AppState, spec: &str) -> AppResult<Ta
             ok: true,
             message: title,
             freed_bytes: 0,
+            kept_back: 0,
             output: String::new(),
         });
     }
@@ -171,6 +172,7 @@ async fn run_undo(app: &AppHandle, state: &AppState, spec: &str) -> AppResult<Ta
                 }
             ),
             freed_bytes: 0,
+            kept_back: 0,
             output: String::new(),
         });
     }
@@ -266,13 +268,38 @@ pub async fn timeshift_delete(
 /// un punto de restauración y no actualiza si falla.
 #[tauri::command]
 pub async fn system_update(app: AppHandle, state: State<'_, AppState>) -> AppResult<TaskReport> {
+    update_system(app, state, "system-update", "system-update-snapshot").await
+}
+
+/// Como [`system_update`], pero con `full-upgrade` (la interfaz pide
+/// confirmación mostrando lo que se instalará y se quitará).
+#[tauri::command]
+pub async fn system_full_upgrade(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<TaskReport> {
+    update_system(
+        app,
+        state,
+        "system-full-upgrade",
+        "system-full-upgrade-snapshot",
+    )
+    .await
+}
+
+async fn update_system(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    plain: &str,
+    with_snapshot: &str,
+) -> AppResult<TaskReport> {
     let wanted = state.settings().restore_point_before_update;
     let configured = tokio::task::spawn_blocking(|| restore_points::status().configured).await?;
     crate::app::updates::invalidate_cache();
     let task = if wanted && configured {
-        "system-update-snapshot"
+        with_snapshot
     } else {
-        "system-update"
+        plain
     };
     let _guard = state.try_maintenance()?;
     root_one(&app, task.into()).await

@@ -15,6 +15,15 @@ pub struct Outcome {
 
 /// Lanza `program args…` sin shell. Devuelve éxito y la cola de la salida combinada.
 pub fn run(program: &str, args: &[&str], timeout: Duration) -> Outcome {
+    let out = run_full(program, args, timeout);
+    Outcome {
+        success: out.success,
+        output: tail(&out.output),
+    }
+}
+
+/// Como [`run`], con la salida completa: para interpretarla antes de recortarla.
+pub fn run_full(program: &str, args: &[&str], timeout: Duration) -> Outcome {
     let child = Command::new(program)
         .args(args)
         .env_clear()
@@ -65,7 +74,7 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Outcome {
     }
     Outcome {
         success: status.is_some_and(|s| s.success()),
-        output: tail(&output),
+        output,
     }
 }
 
@@ -77,7 +86,7 @@ fn read_all<R: Read>(pipe: Option<&mut R>) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-fn tail(s: &str) -> String {
+pub fn tail(s: &str) -> String {
     if s.len() <= MAX_OUTPUT {
         return s.trim().to_owned();
     }

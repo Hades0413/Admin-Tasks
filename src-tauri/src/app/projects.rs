@@ -514,6 +514,7 @@ pub fn clean(settings: &Settings, path: &str, names: &[String]) -> AppResult<Vec
                 ok: true,
                 message: format!("{name} eliminado"),
                 freed_bytes: freed,
+                kept_back: 0,
                 output: String::new(),
             },
             Err(e) => TaskReport {
@@ -521,6 +522,7 @@ pub fn clean(settings: &Settings, path: &str, names: &[String]) -> AppResult<Vec
                 ok: false,
                 message: e.to_string(),
                 freed_bytes: 0,
+                kept_back: 0,
                 output: String::new(),
             },
         });
@@ -594,6 +596,7 @@ pub async fn install_versions(settings: &Settings, path: &str) -> AppResult<Task
                 "mise devolvió un error".into()
             },
             freed_bytes: 0,
+            kept_back: 0,
             output: out.output,
         });
     }

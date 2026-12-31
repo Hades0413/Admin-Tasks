@@ -99,6 +99,7 @@ fn main() {
         "timeshift_create",
         "timeshift_delete",
         "system_update",
+        "system_full_upgrade",
         "list_recommended_tools",
         "install_recommended_tool",
         "open_timeshift",

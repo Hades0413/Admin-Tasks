@@ -104,6 +104,7 @@
     "allow-timeshift-create",
     "allow-timeshift-delete",
     "allow-system-update",
+    "allow-system-full-upgrade",
     "allow-list-recommended-tools",
     "allow-install-recommended-tool",
     "allow-open-timeshift",

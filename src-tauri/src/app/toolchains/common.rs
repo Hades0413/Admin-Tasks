@@ -81,7 +81,7 @@ pub struct CmdOutput {
 
 /// Ejecuta un programa de usuario con argumentos fijos y tiempo máximo.
 pub async fn run(program: &Path, args: &[&str], timeout: Duration) -> AppResult<CmdOutput> {
-    run_with(program, args, timeout, false).await
+    run_with(program, args, timeout, false, false).await
 }
 
 /// Como [`run`], pero el programa corre con prioridad baja de CPU (nice 10) y
@@ -92,7 +92,18 @@ pub async fn run_low_priority(
     args: &[&str],
     timeout: Duration,
 ) -> AppResult<CmdOutput> {
-    run_with(program, args, timeout, true).await
+    run_with(program, args, timeout, true, false).await
+}
+
+/// Para salidas que se van a interpretar: en inglés (`LC_ALL=C`) y completas
+/// (sin quedarse solo con la cola). Opcionalmente a prioridad baja.
+pub async fn run_parseable(
+    program: &Path,
+    args: &[&str],
+    timeout: Duration,
+    low_priority: bool,
+) -> AppResult<CmdOutput> {
+    run_with(program, args, timeout, low_priority, true).await
 }
 
 async fn run_with(
@@ -100,12 +111,16 @@ async fn run_with(
     args: &[&str],
     timeout: Duration,
     low_priority: bool,
+    parseable: bool,
 ) -> AppResult<CmdOutput> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    if parseable {
+        cmd.env("LC_ALL", "C");
+    }
     if low_priority {
         // SAFETY: entre fork y exec solo se hacen dos llamadas al sistema sin
         // memoria compartida (seguras en señal); si fallan, se sigue sin bajar
@@ -125,7 +140,7 @@ async fn run_with(
     let mut output = String::from_utf8_lossy(&out.stdout).into_owned();
     output.push_str(&String::from_utf8_lossy(&out.stderr));
     let output = strip_ansi(&output);
-    let tail: String = if output.len() > 12_000 {
+    let tail: String = if !parseable && output.len() > 12_000 {
         output[output.len() - 12_000..].to_owned()
     } else {
         output

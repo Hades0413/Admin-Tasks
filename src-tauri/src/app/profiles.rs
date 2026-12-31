@@ -148,6 +148,7 @@ where
                 ok: true,
                 message: ok_msg,
                 freed_bytes: 0,
+                kept_back: 0,
                 output: String::new(),
             },
             Err(e) => TaskReport {
@@ -155,6 +156,7 @@ where
                 ok: false,
                 message: e.to_string(),
                 freed_bytes: 0,
+                kept_back: 0,
                 output: String::new(),
             },
         };
