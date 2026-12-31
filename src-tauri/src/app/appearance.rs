@@ -17,6 +17,16 @@ pub struct DesktopAppearance {
     pub gtk_theme: String,
     /// Colores del tema GTK (nombre → #rrggbb o rgba(...)).
     pub colors: BTreeMap<String, String>,
+    /// Los cambios se avisan con un evento: la interfaz no necesita sondear.
+    pub watched: bool,
+}
+
+/// ¿Un `SettingChanged` del portal cambia algo de [`DesktopAppearance`]?
+pub fn affects_appearance(namespace: &str, key: &str) -> bool {
+    matches!(
+        namespace,
+        "org.freedesktop.appearance" | "org.gnome.desktop.interface"
+    ) && matches!(key, "gtk-theme" | "color-scheme" | "accent-color")
 }
 
 /// Colores que interesan para la interfaz.
@@ -118,7 +128,7 @@ pub fn parse_colors(css: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-pub fn current() -> DesktopAppearance {
+pub fn current(watched: bool) -> DesktopAppearance {
     let color_scheme = gsetting("color-scheme");
     let gtk_theme = gsetting("gtk-theme");
     let colors = if valid_theme_name(&gtk_theme) {
@@ -132,12 +142,30 @@ pub fn current() -> DesktopAppearance {
         color_scheme,
         gtk_theme,
         colors,
+        watched,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filters_portal_changes() {
+        assert!(affects_appearance(
+            "org.freedesktop.appearance",
+            "color-scheme"
+        ));
+        assert!(affects_appearance(
+            "org.gnome.desktop.interface",
+            "gtk-theme"
+        ));
+        assert!(!affects_appearance(
+            "org.gnome.desktop.interface",
+            "clock-format"
+        ));
+        assert!(!affects_appearance("org.gnome.desktop.sound", "gtk-theme"));
+    }
 
     #[test]
     fn parses_theme_colors() {
@@ -159,6 +187,6 @@ mod tests {
     #[test]
     #[ignore = "lee el tema real: cargo test -- --ignored --nocapture"]
     fn reads_this_desktop() {
-        println!("{:?}", current());
+        println!("{:?}", current(false));
     }
 }

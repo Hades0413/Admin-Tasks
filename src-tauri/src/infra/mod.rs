@@ -7,6 +7,7 @@ pub mod gpu;
 pub mod history;
 pub mod journal;
 pub mod keyring;
+pub mod portal;
 pub mod privileged;
 pub mod procfs;
 pub mod sysmon;

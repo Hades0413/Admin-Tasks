@@ -806,6 +806,8 @@ export interface DesktopAppearance {
   colorScheme: string;
   gtkTheme: string;
   colors: Record<string, string>;
+  /** El backend avisa de los cambios: no hace falta sondear. */
+  watched: boolean;
 }
 
 // ── Historial, puntos de restauración y herramientas (0.8.0) ──

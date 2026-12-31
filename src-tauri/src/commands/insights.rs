@@ -9,6 +9,7 @@ use crate::app::updates::{self, UpdateSource};
 use crate::error::AppResult;
 use crate::helper::TaskReport;
 use crate::state::AppState;
+use std::sync::atomic::Ordering;
 use tauri::{AppHandle, State};
 
 #[tauri::command]
@@ -71,6 +72,7 @@ pub async fn analyze_space() -> AppResult<SpaceReport> {
 
 /// Modo claro/oscuro de GNOME y colores del tema GTK activo.
 #[tauri::command]
-pub async fn get_desktop_appearance() -> AppResult<DesktopAppearance> {
-    blocking(appearance::current).await
+pub async fn get_desktop_appearance(state: State<'_, AppState>) -> AppResult<DesktopAppearance> {
+    let watched = state.appearance_watched.load(Ordering::Relaxed);
+    blocking(move || appearance::current(watched)).await
 }

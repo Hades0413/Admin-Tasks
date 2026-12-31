@@ -17,9 +17,11 @@ mod util;
 mod window;
 
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
@@ -43,6 +45,8 @@ pub const VISIBILITY_EVENT: &str = "app://visibility";
 pub const MODE_PREVIEW_EVENT: &str = "modes://preview";
 pub const PROGRESS_EVENT: &str = "tasks://progress";
 pub const ALERT_EVENT: &str = "alerts://new";
+/// Cambió el tema o el modo claro/oscuro del escritorio.
+pub const APPEARANCE_EVENT: &str = "appearance://changed";
 /// Pide a la interfaz que abra una pestaña (al pulsar una notificación).
 pub const NAVIGATE_EVENT: &str = "app://navigate";
 /// Muestreo con una pestaña de gráficas en tiempo real a la vista.
@@ -54,6 +58,8 @@ const BACKGROUND_INTERVAL: Duration = Duration::from_secs(15);
 const SLOW_CHECKS_INTERVAL: Duration = Duration::from_secs(30);
 
 const TRAY_ID: &str = "main";
+/// Silencio que cierra una ráfaga de cambios de apariencia.
+const APPEARANCE_SETTLE: Duration = Duration::from_millis(300);
 
 /// Auditoría sin interfaz gráfica: imprime el informe en JSON por stdout.
 /// Útil para cron o CI: `admin-tasks --audit | jq '.score'`.
@@ -173,6 +179,7 @@ pub fn run() {
             spawn_sampler(app.handle().clone(), Arc::clone(&alerts));
             spawn_slow_checks(app.handle().clone(), alerts);
             app.manage(state);
+            spawn_appearance_watcher(app.handle().clone());
             build_tray(app.handle())?;
             // Iniciada con el sistema (--minimized): la interfaz no se crea
             // hasta que se abre desde la bandeja.
@@ -535,6 +542,33 @@ fn main_window_visible(app: &AppHandle) -> bool {
         .is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
 }
 
+/// Avisa a la interfaz de los cambios de apariencia que publica el portal. Sin
+/// portal, `appearance_watched` queda en `false` y la interfaz sondea.
+fn spawn_appearance_watcher(handle: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = handle.state::<AppState>();
+        let Some(session) = state.systemd.session() else {
+            return;
+        };
+        let changes = match infra::portal::setting_changes(session).await {
+            Ok(changes) => changes,
+            Err(err) => {
+                tracing::info!("sin portal de ajustes, el tema se consulta por sondeo: {err}");
+                return;
+            }
+        };
+        let mut changes = changes.filter(|(namespace, key)| {
+            std::future::ready(app::appearance::affects_appearance(namespace, key))
+        });
+        state.appearance_watched.store(true, Ordering::Relaxed);
+        while changes.next().await.is_some() {
+            util::settle(&mut changes, APPEARANCE_SETTLE).await;
+            let _ = handle.emit(APPEARANCE_EVENT, ());
+        }
+        state.appearance_watched.store(false, Ordering::Relaxed);
+    });
+}
+
 /// Hilo dedicado que muestrea el rendimiento cada segundo: alimenta las
 /// gráficas (evento push), el historial SQLite y las alertas.
 fn spawn_sampler(handle: AppHandle, alerts: Arc<Mutex<AlertEngine>>) {
@@ -549,7 +583,7 @@ fn spawn_sampler(handle: AppHandle, alerts: Arc<Mutex<AlertEngine>>) {
             let mut was_visible: Option<bool> = None;
             loop {
                 // Con la ventana oculta no hay nadie mirando las gráficas: se
-                // muestrea cada 5 s y no se envía nada a la interfaz (ahorra CPU).
+                // muestrea cada 15 s y no se envía nada a la interfaz (ahorra CPU).
                 let visible = main_window_visible(&handle);
                 if was_visible != Some(visible) {
                     // WebKit no marca la página como oculta al minimizar: se avisa
@@ -557,9 +591,7 @@ fn spawn_sampler(handle: AppHandle, alerts: Arc<Mutex<AlertEngine>>) {
                     let _ = handle.emit(VISIBILITY_EVENT, visible);
                     was_visible = Some(visible);
                 }
-                let live = visible
-                    && commands::performance::LIVE_METRICS
-                        .load(std::sync::atomic::Ordering::Relaxed);
+                let live = visible && commands::performance::LIVE_METRICS.load(Ordering::Relaxed);
                 std::thread::sleep(if !visible {
                     BACKGROUND_INTERVAL
                 } else if live {

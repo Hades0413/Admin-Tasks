@@ -5,12 +5,12 @@ use crate::domain::security::{Connection, ListeningSocket};
 use crate::infra::procfs;
 
 /// Dueños de los sockets (recorre los archivos abiertos de todos los procesos,
-/// lo más caro): la pestaña Red pide conexiones y puertos casi a la vez, así que
-/// se comparte el resultado durante 2,5 s.
+/// lo más caro): puertos, conexiones y el resto de consumidores comparten el
+/// resultado durante 5 s (al cambiar de subpestaña en Red no se repite).
 fn owners() -> std::collections::HashMap<u64, (u32, String)> {
     static CACHE: crate::util::Cached<std::collections::HashMap<u64, (u32, String)>> =
         crate::util::Cached::new();
-    if let Some(o) = CACHE.get(std::time::Duration::from_millis(2500)) {
+    if let Some(o) = CACHE.get(std::time::Duration::from_secs(5)) {
         return o;
     }
     let o = procfs::socket_owners();

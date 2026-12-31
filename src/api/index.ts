@@ -272,6 +272,7 @@ export const PROGRESS_EVENT = "tasks://progress";
 export const MODE_PREVIEW_EVENT = "modes://preview";
 export const ALERT_EVENT = "alerts://new";
 export const NAVIGATE_EVENT = "app://navigate";
+export const APPEARANCE_EVENT = "appearance://changed";
 
 export { ApiError, errorMessage } from "./client";
 export type * from "./types";

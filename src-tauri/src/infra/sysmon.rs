@@ -1,6 +1,7 @@
 //! Monitorización de rendimiento y procesos sobre `sysinfo`.
 
 use std::collections::HashMap;
+use std::sync::Once;
 use std::time::Instant;
 
 use sysinfo::{
@@ -13,6 +14,7 @@ use crate::domain::process::{KillMode, ProcessInfo};
 use crate::error::{AppError, AppResult};
 use crate::infra::disks::DiskIoTracker;
 use crate::infra::gpu::GpuMonitor;
+use crate::infra::procfs;
 
 /// Interfaces virtuales que duplicarían el tráfico real (Docker, bridges, VPN locales).
 fn is_virtual_iface(name: &str) -> bool {
@@ -177,29 +179,47 @@ fn display_name(p: &sysinfo::Process) -> String {
 }
 
 /// Lista de procesos con uso de CPU calculado entre dos llamadas consecutivas.
+///
+/// La lista se construye al pedirla por primera vez y se puede soltar con
+/// [`ProcessTracker::release`] cuando no hay interfaz que la muestre.
 pub struct ProcessTracker {
-    system: System,
-    users: Users,
-    user_names: HashMap<u32, String>,
-    last_refresh: Instant,
+    sampler: Option<ProcessSampler>,
     own_uid: u32,
     own_pid: u32,
 }
 
-impl ProcessTracker {
-    pub fn new() -> Self {
-        let mut tracker = Self {
+/// Estado caro (una entrada por proceso) que solo vive mientras se consulta.
+struct ProcessSampler {
+    system: System,
+    users: Users,
+    user_names: HashMap<u32, String>,
+    last_refresh: Instant,
+}
+
+/// sysinfo deja abierto el `stat` de cada proceso entre refrescos (cientos de
+/// descriptores); con límite 0 lo abre y lo cierra en cada lectura.
+fn disable_stat_cache() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        sysinfo::set_open_files_limit(0);
+    });
+}
+
+impl ProcessSampler {
+    /// El uso de CPU sale de la diferencia entre dos refrescos: al (re)construir
+    /// se hace uno y se espera el mínimo, para que la primera lista ya traiga CPU.
+    fn new() -> Self {
+        disable_stat_cache();
+        let mut sampler = Self {
             system: System::new(),
             users: Users::new_with_refreshed_list(),
             user_names: HashMap::new(),
             last_refresh: Instant::now(),
-            // SAFETY: getuid no tiene precondiciones ni puede fallar.
-            own_uid: unsafe { libc::getuid() },
-            own_pid: std::process::id(),
         };
-        tracker.rebuild_user_cache();
-        tracker.refresh();
-        tracker
+        sampler.rebuild_user_cache();
+        sampler.refresh();
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+        sampler
     }
 
     fn rebuild_user_cache(&mut self) {
@@ -220,14 +240,16 @@ impl ProcessTracker {
                 .with_cpu()
                 .with_memory()
                 .with_disk_usage()
-                .with_tasks()
+                // sysinfo incluye los hilos por defecto: leería cada
+                // `/proc/<pid>/task/<tid>`; el número de hilos se lee aparte.
+                .without_tasks()
                 .with_user(UpdateKind::OnlyIfNotSet)
                 .with_cmd(UpdateKind::OnlyIfNotSet)
                 .with_exe(UpdateKind::OnlyIfNotSet),
         );
     }
 
-    pub fn snapshot(&mut self) -> Vec<ProcessInfo> {
+    fn snapshot(&mut self, own_uid: u32) -> Vec<ProcessInfo> {
         let elapsed = self.last_refresh.elapsed().as_secs_f64();
         self.last_refresh = Instant::now();
         self.refresh();
@@ -239,7 +261,7 @@ impl ProcessTracker {
             .system
             .processes()
             .values()
-            // Los hilos aparecen como "procesos" en sysinfo; se agrupan en su padre.
+            // Los hilos del núcleo no son programas del usuario.
             .filter(|p| p.thread_kind().is_none())
             .map(|p| {
                 let uid = p.user_id().map(|u| **u);
@@ -257,8 +279,9 @@ impl ProcessTracker {
                     .map(|s| s.to_string_lossy())
                     .collect::<Vec<_>>()
                     .join(" ");
+                let pid = p.pid().as_u32();
                 ProcessInfo {
-                    pid: p.pid().as_u32(),
+                    pid,
                     parent_pid: p.parent().map(|pp| pp.as_u32()),
                     name: display_name(p),
                     user,
@@ -266,12 +289,12 @@ impl ProcessTracker {
                     memory: p.memory(),
                     disk_read_bps: per_second(disk.read_bytes, elapsed),
                     disk_write_bps: per_second(disk.written_bytes, elapsed),
-                    threads: p.tasks().map(|t| t.len() as u32).unwrap_or(1).max(1),
+                    threads: procfs::thread_count(pid).unwrap_or(1).max(1),
                     status: p.status().to_string(),
                     command,
                     exe: p.exe().map(|e| e.to_string_lossy().into_owned()),
                     start_time: p.start_time(),
-                    owned: uid == Some(self.own_uid),
+                    owned: uid == Some(own_uid),
                 }
             })
             .collect();
@@ -281,6 +304,28 @@ impl ProcessTracker {
             self.rebuild_user_cache();
         }
         processes
+    }
+}
+
+impl ProcessTracker {
+    pub fn new() -> Self {
+        Self {
+            sampler: None,
+            // SAFETY: getuid no tiene precondiciones ni puede fallar.
+            own_uid: unsafe { libc::getuid() },
+            own_pid: std::process::id(),
+        }
+    }
+
+    pub fn snapshot(&mut self) -> Vec<ProcessInfo> {
+        self.sampler
+            .get_or_insert_with(ProcessSampler::new)
+            .snapshot(self.own_uid)
+    }
+
+    /// Suelta la lista de procesos; la siguiente consulta la reconstruye.
+    pub fn release(&mut self) {
+        self.sampler = None;
     }
 
     /// Envía una señal a un proceso. No se escalan privilegios: un proceso de
@@ -331,6 +376,26 @@ mod tests {
         assert!(!is_virtual_iface("wlp3s0"));
         assert!(!is_virtual_iface("enp4s0"));
         assert!(!is_virtual_iface("tailscale0"));
+    }
+
+    #[test]
+    fn process_list_is_lazy_and_rebuilds_after_release() {
+        let mut tracker = ProcessTracker::new();
+        assert!(tracker.sampler.is_none());
+        let own = std::process::id();
+        for _ in 0..2 {
+            let list = tracker.snapshot();
+            let me = list
+                .iter()
+                .find(|p| p.pid == own)
+                .expect("el propio proceso");
+            assert!(me.threads >= 1);
+            // Sin hilos en la lista: cada entrada es un proceso.
+            let pids: std::collections::HashSet<u32> = list.iter().map(|p| p.pid).collect();
+            assert_eq!(pids.len(), list.len());
+            tracker.release();
+            assert!(tracker.sampler.is_none());
+        }
     }
 
     #[test]

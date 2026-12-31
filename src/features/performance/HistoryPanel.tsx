@@ -19,8 +19,8 @@ function avg(values: number[]): number {
 }
 
 /** Métricas agregadas guardadas por el muestreador (media por minuto). */
-export function HistoryPanel({ range }: { range: HistoryRange }) {
-  const { data, error, loading } = usePolling(() => api.history.get(range), 60_000);
+export function HistoryPanel({ range, active }: { range: HistoryRange; active: boolean }) {
+  const { data, error, loading } = usePolling(() => api.history.get(range), 60_000, active);
   const points: HistoryPoint[] = data ?? [];
 
   if (loading && !data) return <Loading />;
