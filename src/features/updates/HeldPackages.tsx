@@ -1,7 +1,7 @@
 import { PackagePlus, Loader2 } from "lucide-react";
 import { useState } from "react";
 
-import type { UpdateSource } from "../../api";
+import type { FullUpgrade, UpdateSource } from "../../api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 
 /** A partir de cuántos nombres la lista se pliega. */
@@ -33,7 +33,7 @@ function PackageList({ label, names, fold = true }: { label: string; names: stri
 }
 
 /** «necesitan instalar 2 paquetes nuevos y quitar 1». */
-function requirement({ installNew, remove }: UpdateSource["fullUpgrade"]): string {
+function requirement({ installNew, remove }: FullUpgrade): string {
   const parts = [
     installNew.length ? `instalar ${count(installNew.length, "paquete nuevo", "paquetes nuevos")}` : "",
     remove.length ? `quitar ${count(remove.length, "paquete", "paquetes")}` : "",
@@ -45,7 +45,8 @@ interface Props {
   source: UpdateSource;
   disabled: boolean;
   running: boolean;
-  onFullUpgrade: () => void;
+  /** Recibe lo que se mostró al confirmar: el ayudante no se sale de ahí. */
+  onFullUpgrade: (approved: FullUpgrade) => void;
 }
 
 /** Aviso de paquetes retenidos y, tras confirmarlo, la actualización completa. */
@@ -74,7 +75,7 @@ export function HeldPackages({ source, disabled, running, onFullUpgrade }: Props
         onCancel={() => setConfirming(false)}
         onConfirm={() => {
           setConfirming(false);
-          onFullUpgrade();
+          onFullUpgrade(fullUpgrade);
         }}
       >
         <p>Actualiza todo el sistema (apt), incluidos {count(held.length, "paquete retenido", "paquetes retenidos")}.</p>
@@ -82,8 +83,8 @@ export function HeldPackages({ source, disabled, running, onFullUpgrade }: Props
         <PackageList label="Se QUITARÁN" names={fullUpgrade.remove} fold={false} />
         {fullUpgrade.remove.length === 0 && <p>No se quitará ningún paquete.</p>}
         <p className="muted small">
-          Según la última comprobación: al descargar los índices la lista puede cambiar. Si fuera a quitar un paquete
-          esencial del sistema, no se ejecuta.
+          Si al descargar los índices la actualización quisiera instalar o quitar algo que no está en esta lista, o
+          quitar un paquete esencial del sistema, no se ejecuta.
         </p>
       </ConfirmDialog>
     </div>

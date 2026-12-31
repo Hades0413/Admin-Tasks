@@ -202,7 +202,7 @@ export function UpdatesView({ active }: { active: boolean }) {
                   source={s}
                   disabled={busy !== null}
                   running={busy === s.id}
-                  onFullUpgrade={() => void update(s, api.updates.systemFullUpgrade)}
+                  onFullUpgrade={(approved) => void update(s, () => api.updates.systemFullUpgrade(approved))}
                 />
                 {s.items.length > 0 && (
                   <ul className="version-list">

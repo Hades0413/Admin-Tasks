@@ -8,7 +8,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 - **Actualizaciones → Sistema (apt)**: avisa de los paquetes retenidos (los que `apt-get upgrade` no
   aplica porque exigen instalar o quitar otros), con lo que se instalaría y se quitaría.
   - Botón **Actualización completa** (`full-upgrade`), solo tras confirmar la lista de cambios y con
-    punto de restauración previo si está activado. No se ejecuta si quitaría un paquete esencial.
+    punto de restauración previo si está activado. No se ejecuta si quitaría un paquete esencial, ni si
+    al actualizar los índices quisiera instalar o quitar algo que no estaba en la lista confirmada.
   - «Actualizar todo» nunca la lanza por su cuenta.
 
 ### Corregido

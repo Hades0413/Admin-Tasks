@@ -688,7 +688,12 @@ export interface UpdateSource {
   needsAuth: boolean;
   /** Retenidos que solo aplica la actualización completa (solo apt). */
   held: string[];
-  fullUpgrade: { installNew: string[]; remove: string[] };
+  fullUpgrade: FullUpgrade;
+}
+
+export interface FullUpgrade {
+  installNew: string[];
+  remove: string[];
 }
 
 // ── Espacio ──

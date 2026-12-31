@@ -7,6 +7,7 @@ use crate::app::action_log::{self, ActionEntry};
 use crate::app::recommended::{self, RecommendedTool};
 use crate::app::restore_points::{self, SnapshotList, TimeshiftStatus};
 use crate::app::startup;
+use crate::domain::apt::FullUpgrade;
 use crate::domain::service::{ServiceAction, ServiceScope};
 use crate::error::{AppError, AppResult};
 use crate::helper::TaskReport;
@@ -272,17 +273,25 @@ pub async fn system_update(app: AppHandle, state: State<'_, AppState>) -> AppRes
 }
 
 /// Como [`system_update`], pero con `full-upgrade` (la interfaz pide
-/// confirmación mostrando lo que se instalará y se quitará).
+/// confirmación mostrando lo que se instalará y se quitará, y el ayudante no
+/// hace nada que se salga de eso).
 #[tauri::command]
 pub async fn system_full_upgrade(
     app: AppHandle,
     state: State<'_, AppState>,
+    approved: FullUpgrade,
 ) -> AppResult<TaskReport> {
+    if !approved.is_valid() {
+        return Err(AppError::InvalidInput(
+            "lista de cambios aprobados no válida".into(),
+        ));
+    }
+    let spec = approved.to_spec();
     update_system(
         app,
         state,
-        "system-full-upgrade",
-        "system-full-upgrade-snapshot",
+        &format!("system-full-upgrade:{spec}"),
+        &format!("system-full-upgrade-snapshot:{spec}"),
     )
     .await
 }

@@ -3,16 +3,81 @@
 
 use std::collections::HashSet;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-/// Lo que exigiría la actualización completa (`full-upgrade`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// Máximo de nombres por lista aprobada: la spec viaja como un solo argumento.
+const MAX_APPROVED: usize = 500;
+const MAX_TOKEN_LEN: usize = 128;
+
+/// Lo que exigiría la actualización completa (`full-upgrade`). Tras confirmarlo
+/// el usuario, es además lo único que el ayudante puede instalar o quitar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FullUpgrade {
     /// Paquetes nuevos que se instalarían.
     pub install_new: Vec<String>,
     /// Paquetes que se quitarían.
     pub remove: Vec<String>,
+}
+
+/// `^[a-z0-9][a-z0-9+.-]+(:[a-z0-9-]+)?$`, con longitud limitada.
+fn is_apt_token(token: &str) -> bool {
+    let alnum = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let (name, arch) = match token.split_once(':') {
+        Some((name, arch)) => (name, Some(arch)),
+        None => (token, None),
+    };
+    token.len() <= MAX_TOKEN_LEN
+        && name.len() >= 2
+        && name.starts_with(alnum)
+        && name.chars().all(|c| alnum(c) || "+.-".contains(c))
+        && arch.is_none_or(|a| !a.is_empty() && a.chars().all(|c| alnum(c) || c == '-'))
+}
+
+impl FullUpgrade {
+    /// Listas acotadas y solo con nombres de paquete válidos.
+    pub fn is_valid(&self) -> bool {
+        [&self.install_new, &self.remove]
+            .iter()
+            .all(|list| list.len() <= MAX_APPROVED && list.iter().all(|t| is_apt_token(t)))
+    }
+
+    /// `instalar;quitar`, con los nombres separados por `/` (ninguno de los dos
+    /// signos cabe en un nombre, y tampoco la coma que separa tareas).
+    pub fn to_spec(&self) -> String {
+        format!("{};{}", self.install_new.join("/"), self.remove.join("/"))
+    }
+
+    pub fn from_spec(spec: &str) -> Option<Self> {
+        let (install, remove) = spec.split_once(';')?;
+        let list = |s: &str| {
+            s.split('/')
+                .filter(|_| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        let approved = Self {
+            install_new: list(install),
+            remove: list(remove),
+        };
+        approved.is_valid().then_some(approved)
+    }
+
+    /// Lo que una simulación instalaría de nuevo o quitaría sin estar aprobado.
+    /// Vacío: la simulación cabe en lo aprobado.
+    pub fn unapproved(&self, simulation: &str) -> Self {
+        let beyond = |found: &mut dyn Iterator<Item = &str>, approved: &[String]| {
+            let approved: HashSet<&str> = approved.iter().map(String::as_str).collect();
+            found
+                .filter(|t| !approved.contains(t))
+                .map(str::to_owned)
+                .collect()
+        };
+        Self {
+            install_new: beyond(&mut new_installs(simulation), &self.install_new),
+            remove: beyond(&mut removals(simulation), &self.remove),
+        }
+    }
 }
 
 /// Paquete tal como lo nombra apt; `token` lleva `:arch` si no es la nativa.
@@ -44,10 +109,23 @@ pub fn installs(raw: &str) -> impl Iterator<Item = SimPackage<'_>> {
     })
 }
 
-/// Líneas `Remv pkg [versión]` de `apt-get -s`.
+/// Líneas `Remv pkg [versión]` de `apt-get -s` (`Purg` si apt purga).
 pub fn removals(raw: &str) -> impl Iterator<Item = &str> {
-    raw.lines()
-        .filter_map(|line| line.strip_prefix("Remv ")?.split_whitespace().next())
+    raw.lines().filter_map(|line| {
+        let rest = line
+            .strip_prefix("Remv ")
+            .or_else(|| line.strip_prefix("Purg "))?;
+        rest.split_whitespace().next()
+    })
+}
+
+/// Líneas `Inst` sin versión anterior: paquetes que no estaban instalados.
+/// Solo mira lo imprescindible, para que ninguna línea rara se cuele.
+fn new_installs(raw: &str) -> impl Iterator<Item = &str> {
+    raw.lines().filter_map(|line| {
+        let (token, rest) = line.strip_prefix("Inst ")?.split_once(' ')?;
+        (!rest.starts_with('[')).then_some(token)
+    })
 }
 
 /// Paquetes que `upgrade` deja sin aplicar y `full-upgrade` sí aplicaría, más
@@ -148,6 +226,56 @@ Conf nvidia-driver-595-open (595.112.13-0ubuntu0.24.04.1 Ubuntu:24.04/noble-upda
             plan.remove,
             ["linux-modules-nvidia-595-open-7.0.0-44-generic"]
         );
+    }
+
+    #[test]
+    fn simulation_must_fit_what_was_approved() {
+        let approved = FullUpgrade {
+            install_new: vec!["nvidia-firmware-595-595.112.13".into()],
+            remove: vec!["linux-modules-nvidia-595-open-7.0.0-44-generic".into()],
+        };
+        assert_eq!(approved.unapproved(FULL), FullUpgrade::default());
+        // Aprobar de más no molesta; que aparezca algo nuevo, sí.
+        let changed = format!(
+            "{FULL}Remv gdm3 [46]\nPurg libfoo:i386 [1]\nInst sorpresa (1.0 Ubuntu:24.04/noble [all])\n"
+        );
+        let extra = approved.unapproved(&changed);
+        assert_eq!(extra.remove, ["gdm3", "libfoo:i386"]);
+        assert_eq!(extra.install_new, ["sorpresa"]);
+        let nothing = FullUpgrade::default().unapproved(FULL);
+        assert_eq!(nothing.install_new.len(), 1);
+        assert_eq!(nothing.remove.len(), 1);
+    }
+
+    #[test]
+    fn approved_spec_is_strictly_validated() {
+        for ok in [";", "libc6:i386/g++;", ";a0/linux-image-7.0.0-1"] {
+            let parsed = FullUpgrade::from_spec(ok).map(|a| a.to_spec());
+            assert_eq!(parsed.as_deref(), Some(ok), "{ok}");
+        }
+        let long = "a".repeat(MAX_TOKEN_LEN + 1);
+        let many = vec!["ab"; MAX_APPROVED + 1].join("/");
+        for bad in [
+            "",
+            "ab",
+            "a;",
+            "-ab;",
+            ";--purge",
+            "Ab;",
+            "ab//cd;",
+            "ab/;",
+            "ab;cd;ef",
+            "ab:;",
+            "ab:i386:x;",
+            "../etc;",
+            "ab cd;",
+            "ab,apt-clean;",
+            "$(id);",
+            &format!("{long};"),
+            &format!(";{many}"),
+        ] {
+            assert_eq!(FullUpgrade::from_spec(bad), None, "{bad}");
+        }
     }
 
     #[test]

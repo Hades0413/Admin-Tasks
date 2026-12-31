@@ -2,7 +2,7 @@
 //! registros rotados y puntos de restauración (Timeshift).
 
 use super::*;
-use crate::domain::apt;
+use crate::domain::apt::{self, FullUpgrade};
 
 pub(super) const TIMESHIFT_CONFIG: &str = "/etc/timeshift/timeshift.json";
 
@@ -91,18 +91,18 @@ pub(super) fn rotated_logs() -> fs_clean::CleanStats {
 
 /// Qué actualización de apt se aplica.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AptUpgrade {
+pub(super) enum AptUpgrade<'a> {
     /// `upgrade`: nunca instala paquetes nuevos ni quita ninguno.
     Safe,
-    /// `full-upgrade`: también instala y quita (solo tras confirmarlo).
-    Full,
+    /// `full-upgrade`: instala y quita, pero solo lo que el usuario aprobó.
+    Full(&'a FullUpgrade),
 }
 
-impl AptUpgrade {
+impl AptUpgrade<'_> {
     fn command(self) -> &'static str {
         match self {
             Self::Safe => "upgrade",
-            Self::Full => "full-upgrade",
+            Self::Full(_) => "full-upgrade",
         }
     }
 }
@@ -151,9 +151,35 @@ fn protected_removals(simulation: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Motivo para no ejecutar la completa según su simulación, si lo hay.
+fn blocking_reason(approved: &FullUpgrade, simulation: &str) -> Option<String> {
+    let protected = protected_removals(simulation);
+    if !protected.is_empty() {
+        return Some(format!(
+            "No se actualizó: se quitarían paquetes esenciales ({})",
+            protected.join(", ")
+        ));
+    }
+    let extra = approved.unapproved(simulation);
+    let changes: Vec<String> = [
+        ("quitaría", &extra.remove),
+        ("instalaría", &extra.install_new),
+    ]
+    .into_iter()
+    .filter(|(_, list)| !list.is_empty())
+    .map(|(verb, list)| format!("{verb} {}", list.join(", ")))
+    .collect();
+    (!changes.is_empty()).then(|| {
+        format!(
+            "La actualización completa ahora {}, que no aprobaste: vuelve a comprobar",
+            changes.join(" e ")
+        )
+    })
+}
+
 /// La completa puede quitar paquetes: se simula con los índices recién
-/// descargados y no se sigue si rompería el sistema (o si no se puede saber).
-fn full_upgrade_is_safe(steps: &mut Steps) -> bool {
+/// descargados y no se sigue si se sale de lo aprobado (o no se puede saber).
+fn check_full_upgrade(steps: &mut Steps, approved: &FullUpgrade) -> Result<(), String> {
     let sim = steps.run(
         "apt simulación",
         "apt-get",
@@ -161,19 +187,22 @@ fn full_upgrade_is_safe(steps: &mut Steps) -> bool {
         10 * MIN,
         true,
     );
-    let protected = protected_removals(&sim.output);
-    if !protected.is_empty() {
-        let detail = format!("se quitarían paquetes esenciales: {}", protected.join(", "));
-        steps.note("protección", false, &detail);
-        steps.failed = true;
-    }
-    sim.success && protected.is_empty()
+    let reason = if sim.success {
+        blocking_reason(approved, &sim.output)
+    } else {
+        Some("No se actualizó: la simulación de apt falló (ver detalle)".to_owned())
+    };
+    let Some(reason) = reason else { return Ok(()) };
+    steps.note("protección", false, &reason);
+    steps.failed = true;
+    Err(reason)
 }
 
-fn apt_upgrade(steps: &mut Steps, mode: AptUpgrade) -> u32 {
+/// Devuelve los retenidos, o el motivo por el que no se llegó a ejecutar.
+fn apt_upgrade(steps: &mut Steps, mode: AptUpgrade) -> Result<u32, String> {
     steps.run("apt update", "apt-get", &["-q", "update"], 10 * MIN, true);
-    if mode == AptUpgrade::Full && !full_upgrade_is_safe(steps) {
-        return 0;
+    if let AptUpgrade::Full(approved) = mode {
+        check_full_upgrade(steps, approved)?;
     }
     let out = steps.run(
         &format!("apt {}", mode.command()),
@@ -190,7 +219,7 @@ fn apt_upgrade(steps: &mut Steps, mode: AptUpgrade) -> u32 {
         60 * MIN,
         true,
     );
-    apt::kept_back(&out.output)
+    Ok(apt::kept_back(&out.output))
 }
 
 fn update_message(mode: AptUpgrade, ok: bool, reboot: bool, kept_back: u32) -> String {
@@ -206,7 +235,7 @@ fn update_message(mode: AptUpgrade, ok: bool, reboot: bool, kept_back: u32) -> S
         (_, AptUpgrade::Safe) => {
             format!("Sistema actualizado, pero {packages}: revisa la actualización completa")
         }
-        (_, AptUpgrade::Full) => format!("Sistema actualizado, pero {packages}"),
+        (_, AptUpgrade::Full(_)) => format!("Sistema actualizado, pero {packages}"),
     };
     if reboot {
         msg.push_str(". Hay que reiniciar para aplicar todos los parches");
@@ -216,7 +245,8 @@ fn update_message(mode: AptUpgrade, ok: bool, reboot: bool, kept_back: u32) -> S
 
 pub(super) fn system_update(mode: AptUpgrade) -> UpdateOutcome {
     let mut steps = Steps::default();
-    let kept_back = apt_upgrade(&mut steps, mode);
+    let result = apt_upgrade(&mut steps, mode);
+    let kept_back = *result.as_ref().unwrap_or(&0);
     // La completa solo toca apt, que es lo que se confirmó.
     if mode == AptUpgrade::Safe {
         if process::exists("snap") {
@@ -236,7 +266,10 @@ pub(super) fn system_update(mode: AptUpgrade) -> UpdateOutcome {
     let ok = !steps.failed;
     UpdateOutcome {
         ok,
-        message: update_message(mode, ok, reboot, kept_back),
+        message: match result {
+            Ok(_) => update_message(mode, ok, reboot, kept_back),
+            Err(reason) => reason,
+        },
         log: steps.log,
         kept_back,
     }
@@ -321,11 +354,29 @@ mod tests {
             "Sistema actualizado, pero quedan 16 paquetes retenidos: revisa la actualización completa"
         );
         assert_eq!(
-            msg(AptUpgrade::Full, 1),
+            msg(AptUpgrade::Full(&FullUpgrade::default()), 1),
             "Sistema actualizado, pero queda 1 paquete retenido"
         );
         assert!(update_message(AptUpgrade::Safe, true, true, 0).contains("reiniciar"));
-        assert!(update_message(AptUpgrade::Full, false, false, 0).contains("errores"));
+        assert!(update_message(AptUpgrade::Safe, false, false, 0).contains("errores"));
+    }
+
+    #[test]
+    fn full_upgrade_stops_outside_what_was_approved() {
+        let approved = FullUpgrade {
+            install_new: vec!["nuevo".into()],
+            remove: vec!["viejo".into(), "gdm3".into()],
+        };
+        let reason = |sim| blocking_reason(&approved, sim);
+        assert_eq!(reason("Remv viejo [1]\nInst nuevo (2 x [all])\n"), None);
+        assert_eq!(
+            reason("Remv otro [1]\n").as_deref(),
+            Some(
+                "La actualización completa ahora quitaría otro, que no aprobaste: vuelve a comprobar"
+            )
+        );
+        // Un esencial no pasa ni aprobado.
+        assert!(reason("Remv gdm3 [46]\n").is_some_and(|r| r.contains("esenciales")));
     }
 
     #[test]

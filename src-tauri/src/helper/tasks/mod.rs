@@ -7,6 +7,7 @@ use std::time::Duration;
 use super::TaskReport;
 use super::fs_clean::{self, DAY};
 use super::process::{self, Outcome};
+use crate::domain::apt::FullUpgrade;
 
 mod disks;
 mod packages;
@@ -35,7 +36,7 @@ pub enum RootTask {
     // ── Mantenimiento ──
     SystemUpdate,
     /// `full-upgrade`: instala y quita lo que haga falta (con confirmación).
-    SystemFullUpgrade,
+    SystemFullUpgrade(FullUpgrade),
     /// `snap refresh`: snapd rechaza al usuario sin terminal («access denied»).
     SnapRefresh,
     DpkgRepair,
@@ -86,7 +87,7 @@ pub enum RootTask {
     TimeshiftCreate,
     /// Punto de restauración y, solo si se creó bien, actualización del sistema.
     SystemUpdateSnapshot,
-    SystemFullUpgradeSnapshot,
+    SystemFullUpgradeSnapshot(FullUpgrade),
     TimeshiftList,
     TimeshiftDelete(String),
 }
@@ -106,7 +107,6 @@ impl RootTask {
             "flatpak-unused" => Self::FlatpakUnused,
             "rotated-logs" => Self::RotatedLogs,
             "system-update" => Self::SystemUpdate,
-            "system-full-upgrade" => Self::SystemFullUpgrade,
             "snap-refresh" => Self::SnapRefresh,
             "dpkg-repair" => Self::DpkgRepair,
             "reset-failed" => Self::ResetFailed,
@@ -119,11 +119,16 @@ impl RootTask {
             "sudo-audit" => Self::SudoAudit,
             "timeshift-create" => Self::TimeshiftCreate,
             "system-update-snapshot" => Self::SystemUpdateSnapshot,
-            "system-full-upgrade-snapshot" => Self::SystemFullUpgradeSnapshot,
             "timeshift-list" => Self::TimeshiftList,
             other => {
                 let (kind, arg) = other.split_once(':').ok_or_else(|| other.to_owned())?;
                 match kind {
+                    "system-full-upgrade" => Self::SystemFullUpgrade(
+                        FullUpgrade::from_spec(arg).ok_or_else(|| other.to_owned())?,
+                    ),
+                    "system-full-upgrade-snapshot" => Self::SystemFullUpgradeSnapshot(
+                        FullUpgrade::from_spec(arg).ok_or_else(|| other.to_owned())?,
+                    ),
                     "smart" if is_block_device_name(arg) => Self::Smart(arg.to_owned()),
                     "php-use" if is_php_version(arg) => Self::PhpUse(arg.to_owned()),
                     "php-install" if is_php_version(arg) => Self::PhpInstall(arg.to_owned()),
@@ -189,7 +194,7 @@ impl RootTask {
             Self::FlatpakUnused => "flatpak-unused".into(),
             Self::RotatedLogs => "rotated-logs".into(),
             Self::SystemUpdate => "system-update".into(),
-            Self::SystemFullUpgrade => "system-full-upgrade".into(),
+            Self::SystemFullUpgrade(a) => format!("system-full-upgrade:{}", a.to_spec()),
             Self::SnapRefresh => "snap-refresh".into(),
             Self::DpkgRepair => "dpkg-repair".into(),
             Self::ResetFailed => "reset-failed".into(),
@@ -223,7 +228,9 @@ impl RootTask {
             Self::KeyringRemove(f) => format!("keyring-remove:{f}"),
             Self::TimeshiftCreate => "timeshift-create".into(),
             Self::SystemUpdateSnapshot => "system-update-snapshot".into(),
-            Self::SystemFullUpgradeSnapshot => "system-full-upgrade-snapshot".into(),
+            Self::SystemFullUpgradeSnapshot(a) => {
+                format!("system-full-upgrade-snapshot:{}", a.to_spec())
+            }
             Self::TimeshiftList => "timeshift-list".into(),
             Self::TimeshiftDelete(n) => format!("timeshift-delete:{n}"),
         }
@@ -348,10 +355,10 @@ impl RootTask {
                 )
             }
             Self::SystemUpdate => unpack(system_update(AptUpgrade::Safe), kept_back),
-            Self::SystemFullUpgrade => unpack(system_update(AptUpgrade::Full), kept_back),
+            Self::SystemFullUpgrade(a) => unpack(system_update(AptUpgrade::Full(a)), kept_back),
             Self::SystemUpdateSnapshot => unpack(snapshot_and_update(AptUpgrade::Safe), kept_back),
-            Self::SystemFullUpgradeSnapshot => {
-                unpack(snapshot_and_update(AptUpgrade::Full), kept_back)
+            Self::SystemFullUpgradeSnapshot(a) => {
+                unpack(snapshot_and_update(AptUpgrade::Full(a)), kept_back)
             }
             Self::SnapRefresh => snap_refresh(),
             Self::DpkgRepair => {
@@ -765,6 +772,10 @@ mod tests {
         }
         for bad in [
             "apt-purge:Bad Pkg",
+            "system-full-upgrade",
+            "system-full-upgrade-snapshot",
+            "system-full-upgrade:ab",
+            "system-full-upgrade:--force;",
             "apt-purge:-x",
             "opt-remove:../etc",
             "opt-remove:a/b",
@@ -822,8 +833,9 @@ mod tests {
             "flatpak-unused",
             "rotated-logs",
             "system-update",
-            "system-full-upgrade",
-            "system-full-upgrade-snapshot",
+            "system-full-upgrade:;",
+            "system-full-upgrade:ab/cd:i386;ef",
+            "system-full-upgrade-snapshot:;ef",
             "snap-refresh",
             "dpkg-repair",
             "reset-failed",
