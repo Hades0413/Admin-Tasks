@@ -2,7 +2,7 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versiones según [SemVer](https://semver.org/lang/es/).
 
-## [Sin publicar]
+## [1.1.0] - 2026-12-31
 
 ### Añadido
 - **Actualizaciones → Sistema (apt)**: avisa de los paquetes retenidos (los que `apt-get upgrade` no
@@ -154,6 +154,7 @@ Primera versión pública.
   permisos de Tauri), auditoría de dependencias y escaneo de secretos.
 - Release automática del `.deb` con sumas SHA-256 y procedencia firmada (Sigstore).
 
+[1.1.0]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.1.0
 [1.0.6]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.6
 [1.0.5]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.5
 [1.0.4]: https://github.com/Hades0413/Admin-Tasks/releases/tag/v1.0.4

@@ -1,6 +1,6 @@
 [package]
 name = "admin-tasks"
-version = "1.0.6"
+version = "1.1.0"
 license = "GPL-3.0-or-later"
 description = "Administrador de tareas, servicios de desarrollo y auditoría de seguridad para Ubuntu"
 edition = "2024"
